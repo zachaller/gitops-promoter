@@ -374,6 +374,8 @@ var perfCounters = []struct {
 	{"git_push_notes", "git_operations_total", map[string]string{"operation": "push-notes"}},
 	{"git_clone", "git_operations_total", map[string]string{"operation": "clone"}},
 	{"git_failures", "git_operations_total", map[string]string{"result": "failure"}},
+	{"git_push_notes_failures", "git_operations_total", map[string]string{"operation": "push-notes", "result": "failure"}},
+	{"git_fetch_failures", "git_operations_total", map[string]string{"operation": "fetch", "result": "failure"}},
 	{"git_fetch_seconds", "git_operations_duration_seconds", map[string]string{"operation": "fetch"}},
 	{"git_ls_remote_seconds", "git_operations_duration_seconds", map[string]string{"operation": "ls-remote"}},
 	{"scm_calls", "scm_calls_total", nil},

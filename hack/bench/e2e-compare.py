@@ -24,6 +24,8 @@ FIELDS = [
     ("c:git_ls_remote", "ls-remotes"),
     ("c:git_push_notes", "notes pushes"),
     ("c:git_failures", "git failures"),
+    ("c:git_push_notes_failures", "  of which notes push"),
+    ("c:git_fetch_failures", "  of which fetch"),
     ("c:git_fetch_seconds", "fetch time (s)"),
     ("c:scm_calls", "SCM API calls"),
     ("c:reconciles_ctp", "CTP reconciles"),
