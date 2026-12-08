@@ -44,7 +44,11 @@ import (
 func BenchmarkSharedClone(b *testing.B) {
 	// Without a logger controller-runtime prints a warning with a stack trace into the middle of a
 	// result line, which benchstat then drops.
-	ctrllog.SetLogger(logr.Discard())
+	if os.Getenv("BENCH_TRACE_LOG") != "" {
+		ctrllog.SetLogger(logr.New(benchLogCounter))
+	} else {
+		ctrllog.SetLogger(logr.Discard())
+	}
 	scenarios := []struct {
 		name string
 		fn   func(b *testing.B, f *benchFixture, conc int)
@@ -308,10 +312,29 @@ func (f *benchFixture) refreshTips(b *testing.B) {
 }
 
 // newEnvs returns a fresh EnvironmentOperations per identity: a CTP and a CTPH identity per pair.
+// By default the two identities of a pair are adjacent, so with concurrency they reconcile at the
+// same moment. BENCH_ORDER=grouped lists every CTP first and then every CTPH.
 func (f *benchFixture) newEnvs() []benchEnv {
 	envs := make([]benchEnv, 0, f.pairs*2)
-	for p := range f.pairs {
+	type slot struct {
+		p    int
+		kind string
+	}
+	var slots []slot
+	if os.Getenv("BENCH_ORDER") == "grouped" {
 		for _, kind := range []string{"ctp", "ctph"} {
+			for p := range f.pairs {
+				slots = append(slots, slot{p, kind})
+			}
+		}
+	} else {
+		for p := range f.pairs {
+			slots = append(slots, slot{p, "ctp"}, slot{p, "ctph"})
+		}
+	}
+	for _, sl := range slots {
+		p := sl.p
+		for _, kind := range []string{sl.kind} {
 			id := fmt.Sprintf("bench/pair-%d", p)
 			if kind == "ctph" {
 				id += "-history"
@@ -414,6 +437,8 @@ type benchMeter struct {
 	procs, fetch int64
 	push, lsRem  int64
 	t0           time.Duration
+	skipOwn      int64
+	adopted      int64
 	calls        string
 }
 
@@ -428,6 +453,7 @@ func childCPU() time.Duration {
 }
 
 func (m *benchMeter) start() {
+	benchLogCounter.reset()
 	if m.calls != "" {
 		_ = os.Truncate(m.calls, 0)
 	}
@@ -436,6 +462,8 @@ func (m *benchMeter) start() {
 
 func (m *benchMeter) stop() {
 	m.cpu += childCPU() - m.t0
+	m.skipOwn += benchLogCounter.get("local branch already matches remote")
+	m.adopted += benchLogCounter.get("remote tip already in the shared clone")
 	if m.calls == "" {
 		return
 	}
@@ -464,6 +492,10 @@ func (m *benchMeter) stop() {
 func (m *benchMeter) report(b *testing.B) {
 	n := float64(b.N)
 	b.ReportMetric(float64(m.cpu.Milliseconds())/n, "git-cpu-ms/op")
+	if os.Getenv("BENCH_TRACE_LOG") != "" {
+		b.ReportMetric(float64(m.skipOwn)/n, "skip-own/op")
+		b.ReportMetric(float64(m.adopted)/n, "adopted/op")
+	}
 	if m.calls != "" {
 		b.ReportMetric(float64(m.procs)/n, "git-procs/op")
 		b.ReportMetric(float64(m.fetch)/n, "fetches/op")
@@ -615,3 +647,41 @@ func benchHTTPServer(b *testing.B, root string) string {
 	b.Cleanup(srv.Close)
 	return srv.URL
 }
+
+// benchLogCounter counts log messages by prefix, to see which path GetBranchSha took. Only the version
+// that logs a message can count it; the other reports 0.
+var benchLogCounter = &benchLogSink{counts: map[string]int64{}}
+
+type benchLogSink struct {
+	mu     sync.Mutex
+	counts map[string]int64
+}
+
+func (s *benchLogSink) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.counts)
+}
+
+func (s *benchLogSink) get(prefix string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int64
+	for k, v := range s.counts {
+		if strings.HasPrefix(k, prefix) {
+			n += v
+		}
+	}
+	return n
+}
+
+func (s *benchLogSink) Init(logr.RuntimeInfo)       {}
+func (s *benchLogSink) Enabled(int) bool            { return true }
+func (s *benchLogSink) Error(error, string, ...any) {}
+func (s *benchLogSink) Info(_ int, msg string, _ ...any) {
+	s.mu.Lock()
+	s.counts[msg]++
+	s.mu.Unlock()
+}
+func (s *benchLogSink) WithValues(...any) logr.LogSink { return s }
+func (s *benchLogSink) WithName(string) logr.LogSink   { return s }
