@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Compare two JSONL files written by internal/controller/perf_e2e_test.go (base and head).
+
+Rows are grouped by (k, phase). Promotion rounds of all repeats are pooled; the table shows the
+median of each version and the head/base change. Usage: e2e-compare.py base.jsonl head.jsonl
+"""
+import json
+import statistics
+import sys
+from collections import defaultdict
+
+FIELDS = [
+    ("wall_ms", "time to all promoted (ms)"),
+    ("env_p50_ms", "env p50 (ms)"),
+    ("env_p95_ms", "env p95 (ms)"),
+    ("settle_ms", "tail after promoted (ms)"),
+    ("git_cpu_ms", "git CPU (ms)"),
+    ("disk_mb", "clone disk (MB)"),
+    ("clones", "clones"),
+    ("c:git_clone", "git clones run"),
+    ("c:git_fetch", "fetches"),
+    ("c:git_fetch_notes", "notes fetches"),
+    ("c:git_ls_remote", "ls-remotes"),
+    ("c:git_push_notes", "notes pushes"),
+    ("c:git_failures", "git failures"),
+    ("c:git_fetch_seconds", "fetch time (s)"),
+    ("c:scm_calls", "SCM API calls"),
+    ("c:reconciles_ctp", "CTP reconciles"),
+    ("c:reconciles_ctph", "CTPH reconciles"),
+    ("c:reconciles_pr", "PR reconciles"),
+    ("c:reconcile_errors", "reconcile errors"),
+    ("c:reconcile_seconds_ctp", "CTP reconcile time (s)"),
+]
+
+
+def load(path):
+    groups = defaultdict(list)
+    with open(path) as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                groups[(r["k"], r["phase"])].append(r)
+    return groups
+
+
+def value(r, field):
+    if field.startswith("c:"):
+        return r["counters"].get(field[2:], 0.0)
+    return r[field]
+
+
+def fmt(v):
+    if v is None:
+        return "-"
+    if abs(v) >= 100:
+        return f"{v:.0f}"
+    return f"{v:.3g}"
+
+
+def main():
+    base, head = load(sys.argv[1]), load(sys.argv[2])
+    for key in sorted(set(base) | set(head), key=lambda k: (k[0], k[1] != "cold-start")):
+        k, phase = key
+        b, h = base.get(key, []), head.get(key, [])
+        print(f"\n### k={k} ({k * 3} environments), {phase}  (samples: base {len(b)}, head {len(h)})\n")
+        print("| metric | base | head | change |")
+        print("|---|---:|---:|---:|")
+        for field, label in FIELDS:
+            bv = statistics.median([value(r, field) for r in b]) if b else None
+            hv = statistics.median([value(r, field) for r in h]) if h else None
+            if not bv and not hv:
+                continue
+            change = f"{(hv / bv - 1) * 100:+.0f}%" if bv and hv is not None else "-"
+            print(f"| {label} | {fmt(bv)} | {fmt(hv)} | {change} |")
+
+
+if __name__ == "__main__":
+    main()
