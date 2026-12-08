@@ -7,6 +7,9 @@
 #   HEAD_REF       ref under test (default: origin/claude/shared-git-clone)
 #   PERF_K         strategies per run, comma separated (default "5,20,50")
 #   PERF_ROUNDS    promotion rounds per run (default 3)
+#   PERF_PHASES    phases after cold start: rounds, burst (default "rounds")
+#   PERF_BURST     dry commits in the burst phase (default 5); PERF_BURST_GAP between them (default 2s)
+#   PERF_LATENCIES scmserver latency per request, git included, comma separated (default "0")
 #   REPEATS        times to run the whole spec per version, alternating versions (default 2)
 #   OUT            output directory (default ./bench-results/e2e)
 #   PORT_BASE      scmserver admin port; providers use the next 7 (default 9100)
@@ -23,6 +26,10 @@ HEAD_REF=${HEAD_REF:-origin/claude/shared-git-clone}
 PERF_K=${PERF_K:-5,20,50}
 PERF_ROUNDS=${PERF_ROUNDS:-3}
 REPEATS=${REPEATS:-2}
+PERF_PHASES=${PERF_PHASES:-rounds}
+PERF_BURST=${PERF_BURST:-5}
+PERF_BURST_GAP=${PERF_BURST_GAP:-2s}
+PERF_LATENCIES=${PERF_LATENCIES:-0}
 OUT=${OUT:-$repo_root/bench-results/e2e}
 PORT_BASE=${PORT_BASE:-9100}
 mkdir -p "$OUT"
@@ -67,11 +74,12 @@ start_scm() { # data dir
   cat "$data/server.log"; echo "scmserver did not start"; exit 1
 }
 
-run() { # version repeat
-  local v=$1 rep=$2 dir="$work/$1" tmp="$work/tmp-$1-$2"
+run() { # version repeat latency
+  local v=$1 rep=$2 lat=$3 dir="$work/$1" tmp="$work/tmp-$1-$2"
+  [ "$lat" = 0 ] && lat=""
   mkdir -p "$tmp"
   start_scm "$work/scm-$v-$rep"
-  echo "== $v repeat $rep"
+  echo "== $v repeat $rep latency ${lat:-0}"
   (cd "$dir" && PATH="$dir/hack/git:$PATH" TMPDIR="$tmp" \
     PROMOTER_TEST_SCM_PROVIDER=github \
     PROMOTER_TEST_SCM_ADMIN_URL="http://127.0.0.1:$PORT_BASE" \
@@ -79,16 +87,20 @@ run() { # version repeat
     PROMOTER_TEST_SCM_TOKEN=dev-token \
     KUBEBUILDER_ASSETS="$assets" \
     PROMOTER_PERF=1 PROMOTER_PERF_K="$PERF_K" PROMOTER_PERF_ROUNDS="$PERF_ROUNDS" \
+    PROMOTER_PERF_PHASES="$PERF_PHASES" PROMOTER_PERF_BURST="$PERF_BURST" PROMOTER_PERF_BURST_GAP="$PERF_BURST_GAP" \
+    PROMOTER_PERF_LATENCY="$lat" \
     PROMOTER_PERF_OUT="$OUT/$v.jsonl" \
-    go tool ginkgo --label-filter=perf --timeout 3h internal/controller/ > "$OUT/$v-$rep.log" 2>&1) \
-    || { echo "$v repeat $rep failed; see $OUT/$v-$rep.log"; tail -40 "$OUT/$v-$rep.log"; exit 1; }
+    go tool ginkgo --label-filter=perf --timeout 3h internal/controller/ > "$OUT/$v-$rep-lat${lat:-0}.log" 2>&1) \
+    || { echo "$v repeat $rep failed; see $OUT/$v-$rep-lat${lat:-0}.log"; tail -40 "$OUT/$v-$rep-lat${lat:-0}.log"; exit 1; }
   kill "$scm_pid"; wait "$scm_pid" 2>/dev/null || true; scm_pid=
   rm -rf "$tmp" "$work/scm-$v-$rep"
 }
 
 for rep in $(seq 1 "$REPEATS"); do
-  run base "$rep"
-  run head "$rep"
+  for lat in ${PERF_LATENCIES//,/ }; do
+    run base "$rep" "$lat"
+    run head "$rep" "$lat"
+  done
 done
 
 python3 hack/bench/e2e-compare.py "$OUT/base.jsonl" "$OUT/head.jsonl" | tee "$OUT/compare.md"

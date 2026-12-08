@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two JSONL files written by internal/controller/perf_e2e_test.go (base and head).
 
-Rows are grouped by (k, phase). Promotion rounds of all repeats are pooled; the table shows the
+Rows are grouped by (scmserver latency, k, phase). Promotion rounds of all repeats are pooled; the table shows the
 median of each version and the head/base change. Usage: e2e-compare.py base.jsonl head.jsonl
 """
 import json
@@ -11,6 +11,7 @@ from collections import defaultdict
 
 FIELDS = [
     ("wall_ms", "time to all promoted (ms)"),
+    ("x:last_push_ms", "last push after first (ms)"),
     ("env_p50_ms", "env p50 (ms)"),
     ("env_p95_ms", "env p95 (ms)"),
     ("settle_ms", "tail after promoted (ms)"),
@@ -39,13 +40,15 @@ def load(path):
         for line in f:
             if line.strip():
                 r = json.loads(line)
-                groups[(r["k"], r["phase"])].append(r)
+                groups[(r.get("latency_ms", 0), r["k"], r["phase"])].append(r)
     return groups
 
 
 def value(r, field):
     if field.startswith("c:"):
         return r["counters"].get(field[2:], 0.0)
+    if field.startswith("x:"):
+        return (r.get("extra") or {}).get(field[2:], 0.0)
     return r[field]
 
 
@@ -59,10 +62,11 @@ def fmt(v):
 
 def main():
     base, head = load(sys.argv[1]), load(sys.argv[2])
-    for key in sorted(set(base) | set(head), key=lambda k: (k[0], k[1] != "cold-start")):
-        k, phase = key
+    order = {"cold-start": 0, "round": 1, "burst": 2}
+    for key in sorted(set(base) | set(head), key=lambda k: (k[0], k[1], order.get(k[2], 9))):
+        lat, k, phase = key
         b, h = base.get(key, []), head.get(key, [])
-        print(f"\n### k={k} ({k * 3} environments), {phase}  (samples: base {len(b)}, head {len(h)})\n")
+        print(f"\n### latency {lat:g}ms, k={k} ({k * 3} environments), {phase}  (samples: base {len(b)}, head {len(h)})\n")
         print("| metric | base | head | change |")
         print("|---|---:|---:|---:|")
         for field, label in FIELDS:

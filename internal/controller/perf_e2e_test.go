@@ -13,6 +13,10 @@ package controller
 //	PROMOTER_PERF_ROUNDS     promotion rounds per run (default 3)
 //	PROMOTER_PERF_OUT        file to append one JSON line per measurement to
 //	PROMOTER_PERF_TIMEOUT    per-phase timeout (default 10m)
+//	PROMOTER_PERF_PHASES     phases after cold start, comma separated: "rounds", "burst" (default "rounds")
+//	PROMOTER_PERF_LATENCY    delay scmserver adds to every request, git included, e.g. "30ms" (default 0)
+//	PROMOTER_PERF_BURST      dry commits pushed back to back in the burst phase (default 5)
+//	PROMOTER_PERF_BURST_GAP  time between those pushes (default 2s)
 
 import (
 	"bufio"
@@ -27,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,9 +51,21 @@ import (
 var perfEnvNames = []string{"dev", "staging", "prod"}
 
 var _ = Describe("Performance (end to end)", Label("perf"), Ordered, func() {
-	BeforeAll(func() {
+	BeforeAll(func(ctx SpecContext) {
 		if os.Getenv("PROMOTER_PERF") != "1" {
 			Skip("set PROMOTER_PERF=1 to run the end-to-end performance spec")
+		}
+		if d := perfEnvDuration("PROMOTER_PERF_LATENCY", 0); d > 0 {
+			Expect(scmTarget.isFake()).To(BeFalse(), "PROMOTER_PERF_LATENCY needs scmserver")
+			all, err := scmTarget.admin.Behavior(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			previous := all[scmTarget.provider]
+			b := previous
+			b.Latency = scmserver.D(d)
+			Expect(scmTarget.admin.SetBehavior(ctx, scmTarget.provider, b)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) {
+				Expect(scmTarget.admin.SetBehavior(ctx, scmTarget.provider, previous)).To(Succeed())
+			})
 		}
 	})
 
@@ -77,12 +94,8 @@ func (f *perfFixture) envCount() int { return f.k * len(perfEnvNames) }
 
 func runPerfScenario(ctx context.Context, k, rounds int) {
 	GinkgoHelper()
-	timeout := 10 * time.Minute
-	if v := os.Getenv("PROMOTER_PERF_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
-		Expect(err).NotTo(HaveOccurred())
-		timeout = d
-	}
+	timeout := perfEnvDuration("PROMOTER_PERF_TIMEOUT", 10*time.Minute)
+	phases := strings.Split(perfEnvString("PROMOTER_PERF_PHASES", "rounds"), ",")
 
 	f := newPerfFixture(ctx, k)
 
@@ -100,14 +113,41 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 	})
 	perfReport(f, "cold-start", 0, start, envTimes, snap)
 
-	for round := 1; round <= rounds; round++ {
-		By(fmt.Sprintf("round %d: hydrating one dry commit into all %d environments", round, f.envCount()))
-		drySha, pushed := f.hydrateAll(ctx, round)
+	seq := 0
+	if slices.Contains(phases, "rounds") {
+		for round := 1; round <= rounds; round++ {
+			By(fmt.Sprintf("round %d: hydrating one dry commit into all %d environments", round, f.envCount()))
+			seq++
+			snap := takePerfSnapshot(f)
+			drySha, pushed := f.hydrateAll(ctx, seq)
+			envTimes := f.waitForEnvs(ctx, pushed, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
+				return env.Active.Dry.Sha == drySha
+			})
+			perfReport(f, "round", round, pushed, envTimes, snap)
+		}
+	}
+	if slices.Contains(phases, "burst") {
+		n := perfEnvInt("PROMOTER_PERF_BURST", 5)
+		gap := perfEnvDuration("PROMOTER_PERF_BURST_GAP", 2*time.Second)
+		By(fmt.Sprintf("burst: %d dry commits %s apart, each hydrated into all %d environments, without waiting", n, gap, f.envCount()))
 		snap := takePerfSnapshot(f)
-		envTimes := f.waitForEnvs(ctx, pushed, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
+		var first, last time.Time
+		var drySha string
+		for i := range n {
+			if i > 0 {
+				time.Sleep(time.Until(last.Add(gap)))
+			}
+			seq++
+			drySha, last = f.hydrateAll(ctx, seq)
+			if i == 0 {
+				first = last
+			}
+		}
+		// Time from the first push; the last push is (n-1)*gap later, and its time is reported separately.
+		envTimes := f.waitForEnvs(ctx, first, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
 			return env.Active.Dry.Sha == drySha
 		})
-		perfReport(f, "round", round, pushed, envTimes, snap)
+		perfReport(f, "burst", n, first, envTimes, snap, perfExtra{"last_push_ms": float64(last.Sub(first).Microseconds()) / 1000})
 	}
 
 	By("cleaning up")
@@ -247,7 +287,7 @@ func (f *perfFixture) hydrateAll(ctx context.Context, round int) (string, time.T
 		if _, err := perfGitErr(ctx, dir, nil, "", append([]string{"push", "-q", "origin"}, refspecs...)...); err != nil {
 			// A controller moved a -next branch (merging active into proposed) between our fetch and
 			// push. A hydrator would start over too.
-			Expect(attempt).To(BeNumerically("<", 5), "hydration push kept being rejected: %v", err)
+			Expect(attempt).To(BeNumerically("<", 10), "hydration push kept being rejected: %v", err)
 			continue
 		}
 		return drySha, time.Now()
@@ -357,7 +397,7 @@ func takePerfSnapshot(f *perfFixture) perfSnapshot {
 	for _, mf := range families {
 		byName[mf.GetName()] = mf
 	}
-	s := perfSnapshot{counters: map[string]float64{}, childCPU: perfChildCPU()}
+	s := perfSnapshot{counters: map[string]float64{}, childCPU: perfChildCPU() - time.Duration(perfFixtureCPU.Load())}
 	for _, c := range perfCounters {
 		mf := byName[c.family]
 		if mf == nil {
@@ -450,6 +490,8 @@ type perfResult struct {
 	Clones     int                `json:"clones"`
 	Counters   map[string]float64 `json:"counters"`
 	Provider   string             `json:"provider"`
+	LatencyMs  float64            `json:"latency_ms"`
+	Extra      map[string]float64 `json:"extra,omitempty"`
 	RecordedAt string             `json:"recorded_at"`
 }
 
@@ -485,7 +527,10 @@ func perfQuiesce(f *perfFixture, quiet, limit time.Duration) (perfSnapshot, time
 	return last, stableSince
 }
 
-func perfReport(f *perfFixture, phase string, round int, start time.Time, envTimes []time.Duration, before perfSnapshot) {
+// perfExtra holds phase-specific numbers added to a result.
+type perfExtra map[string]float64
+
+func perfReport(f *perfFixture, phase string, round int, start time.Time, envTimes []time.Duration, before perfSnapshot, extra ...perfExtra) {
 	GinkgoHelper()
 	wall := time.Since(start)
 	after, lastActivity := perfQuiesce(f, 3*time.Second, time.Minute)
@@ -507,6 +552,7 @@ func perfReport(f *perfFixture, phase string, round int, start time.Time, envTim
 		GitCPUMs: float64((after.childCPU - before.childCPU).Microseconds()) / 1000,
 		DiskMB:   float64(disk) / (1 << 20), Clones: clones,
 		Counters: map[string]float64{}, Provider: os.Getenv("PROMOTER_TEST_SCM_PROVIDER"),
+		LatencyMs:  float64(perfEnvDuration("PROMOTER_PERF_LATENCY", 0).Microseconds()) / 1000,
 		RecordedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	keys := make([]string, 0, len(after.counters))
@@ -516,6 +562,14 @@ func perfReport(f *perfFixture, phase string, round int, start time.Time, envTim
 	sort.Strings(keys)
 	for _, k := range keys {
 		r.Counters[k] = after.counters[k] - before.counters[k]
+	}
+	for _, e := range extra {
+		if r.Extra == nil {
+			r.Extra = map[string]float64{}
+		}
+		for k, v := range e {
+			r.Extra[k] = v
+		}
 	}
 	line, err := json.Marshal(r)
 	Expect(err).NotTo(HaveOccurred())
@@ -553,11 +607,19 @@ func perfGitErr(ctx context.Context, dir string, extraEnv []string, stdin string
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if ps := cmd.ProcessState; ps != nil {
+		perfFixtureCPU.Add(int64(ps.UserTime() + ps.SystemTime()))
+	}
+	if err != nil {
 		return stdout.String(), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, stderr.String())
 	}
 	return stdout.String(), nil
 }
+
+// perfFixtureCPU is the CPU time of the fixture's own git commands, which takePerfSnapshot subtracts
+// so that git CPU counts only the controllers' git.
+var perfFixtureCPU atomic.Int64
 
 // perfGitCommand builds the command with runGitCmd's environment.
 func perfGitCommand(ctx context.Context, args ...string) *exec.Cmd {
@@ -574,6 +636,23 @@ func perfGitCommand(ctx context.Context, args ...string) *exec.Cmd {
 		}
 	}
 	return cmd
+}
+
+func perfEnvString(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func perfEnvDuration(name string, def time.Duration) time.Duration {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	Expect(err).NotTo(HaveOccurred(), "%s", name)
+	return d
 }
 
 func perfEnvInt(name string, def int) int {
