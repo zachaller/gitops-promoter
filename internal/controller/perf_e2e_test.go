@@ -55,6 +55,16 @@ var _ = Describe("Performance (end to end)", Label("perf"), Ordered, func() {
 		if os.Getenv("PROMOTER_PERF") != "1" {
 			Skip("set PROMOTER_PERF=1 to run the end-to-end performance spec")
 		}
+		if path := os.Getenv("PROMOTER_PERF_ERRLOG"); path != "" {
+			// Keep the controllers' error lines, which Ginkgo drops for passing specs.
+			out, err := os.Create(path)
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoWriter.TeeTo(perfErrorLines{out})
+			DeferCleanup(func() {
+				GinkgoWriter.ClearTeeWriters()
+				_ = out.Close()
+			})
+		}
 		if d := perfEnvDuration("PROMOTER_PERF_LATENCY", 0); d > 0 {
 			Expect(scmTarget.isFake()).To(BeFalse(), "PROMOTER_PERF_LATENCY needs scmserver")
 			all, err := scmTarget.admin.Behavior(ctx)
@@ -75,6 +85,16 @@ var _ = Describe("Performance (end to end)", Label("perf"), Ordered, func() {
 		}, SpecTimeout(2*time.Hour))
 	}
 })
+
+// perfErrorLines passes on only the writes that look like error log lines.
+type perfErrorLines struct{ w *os.File }
+
+func (p perfErrorLines) Write(b []byte) (int, error) {
+	if strings.Contains(string(b), "ERROR") || strings.Contains(string(b), "Reconciler error") {
+		_, _ = p.w.Write(b)
+	}
+	return len(b), nil
+}
 
 // perfFixture is one monorepo with k PromotionStrategies on it.
 type perfFixture struct {
@@ -384,6 +404,10 @@ var perfCounters = []struct {
 	{"reconciles_ps", "controller_runtime_reconcile_total", map[string]string{"controller": "promotionstrategy"}},
 	{"reconciles_pr", "controller_runtime_reconcile_total", map[string]string{"controller": "pullrequest"}},
 	{"reconcile_errors", "controller_runtime_reconcile_total", map[string]string{"result": "error"}},
+	{"reconcile_errors_ctp", "controller_runtime_reconcile_total", map[string]string{"result": "error", "controller": "changetransferpolicy"}},
+	{"reconcile_errors_ctph", "controller_runtime_reconcile_total", map[string]string{"result": "error", "controller": "changetransferpolicyhistory"}},
+	{"reconcile_errors_ps", "controller_runtime_reconcile_total", map[string]string{"result": "error", "controller": "promotionstrategy"}},
+	{"reconcile_errors_pr", "controller_runtime_reconcile_total", map[string]string{"result": "error", "controller": "pullrequest"}},
 	{"reconcile_requeues", "controller_runtime_reconcile_total", map[string]string{"result": "requeue_after"}},
 	{"reconcile_seconds_ctp", "controller_runtime_reconcile_time_seconds", map[string]string{"controller": "changetransferpolicy"}},
 	{"reconcile_seconds_ctph", "controller_runtime_reconcile_time_seconds", map[string]string{"controller": "changetransferpolicyhistory"}},

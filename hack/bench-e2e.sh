@@ -89,7 +89,7 @@ run() { # version repeat latency
     PROMOTER_PERF=1 PROMOTER_PERF_K="$PERF_K" PROMOTER_PERF_ROUNDS="$PERF_ROUNDS" \
     PROMOTER_PERF_PHASES="$PERF_PHASES" PROMOTER_PERF_BURST="$PERF_BURST" PROMOTER_PERF_BURST_GAP="$PERF_BURST_GAP" \
     PROMOTER_PERF_LATENCY="$lat" \
-    PROMOTER_PERF_OUT="$OUT/$v.jsonl" \
+    PROMOTER_PERF_OUT="$OUT/$v.jsonl" PROMOTER_PERF_ERRLOG="$OUT/$v-$rep-lat${lat:-0}-errors.log" \
     go tool ginkgo --label-filter=perf --timeout 3h internal/controller/ > "$OUT/$v-$rep-lat${lat:-0}.log" 2>&1) \
     || { echo "$v repeat $rep failed; see $OUT/$v-$rep-lat${lat:-0}.log"; tail -40 "$OUT/$v-$rep-lat${lat:-0}.log"; exit 1; }
   kill "$scm_pid"; wait "$scm_pid" 2>/dev/null || true; scm_pid=

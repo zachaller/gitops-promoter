@@ -32,6 +32,10 @@ FIELDS = [
     ("c:reconciles_ctph", "CTPH reconciles"),
     ("c:reconciles_pr", "PR reconciles"),
     ("c:reconcile_errors", "reconcile errors"),
+    ("c:reconcile_errors_ctp", "  of which CTP"),
+    ("c:reconcile_errors_ctph", "  of which CTPH"),
+    ("c:reconcile_errors_ps", "  of which PS"),
+    ("c:reconcile_errors_pr", "  of which PR"),
     ("c:reconcile_seconds_ctp", "CTP reconcile time (s)"),
 ]
 
