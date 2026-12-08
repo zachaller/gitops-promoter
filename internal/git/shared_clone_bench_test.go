@@ -34,11 +34,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+
 	"github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
 	"github.com/argoproj-labs/gitops-promoter/internal/git"
 )
 
 func BenchmarkSharedClone(b *testing.B) {
+	// Without a logger controller-runtime prints a warning with a stack trace into the middle of a
+	// result line, which benchstat then drops.
+	ctrllog.SetLogger(logr.Discard())
 	scenarios := []struct {
 		name string
 		fn   func(b *testing.B, f *benchFixture, conc int)
