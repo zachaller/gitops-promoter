@@ -122,6 +122,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 	By(fmt.Sprintf("cold start: creating %d strategies and waiting until every environment is reconciled", k))
 	snap := takePerfSnapshot(f)
 	perfMemReset()
+	stopProf := perfProfStart(k, "cold-start")
 	start := time.Now()
 	for _, ps := range f.strategies {
 		Expect(k8sClient.Create(ctx, ps)).To(Succeed())
@@ -133,6 +134,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 		return env.Active.Hydrated.Sha != "" && env.Proposed.Hydrated.Sha != ""
 	})
 	perfReport(f, "cold-start", 0, start, envTimes, snap)
+	stopProf()
 
 	seq := 0
 	if slices.Contains(phases, "rounds") {
@@ -141,11 +143,13 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 			seq++
 			snap := takePerfSnapshot(f)
 			perfMemReset()
+			stopProf := perfProfStart(k, fmt.Sprintf("round%d", round))
 			drySha, pushed := f.hydrateAll(ctx, seq)
 			envTimes := f.waitForEnvs(ctx, pushed, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
 				return env.Active.Dry.Sha == drySha
 			})
 			perfReport(f, "round", round, pushed, envTimes, snap)
+			stopProf()
 		}
 	}
 	if slices.Contains(phases, "burst") {
@@ -154,6 +158,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 		By(fmt.Sprintf("burst: %d dry commits %s apart, each hydrated into all %d environments, without waiting", n, gap, f.envCount()))
 		snap := takePerfSnapshot(f)
 		perfMemReset()
+		stopProf := perfProfStart(k, "burst")
 		var first, last time.Time
 		var drySha string
 		for i := range n {
@@ -171,6 +176,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 			return env.Active.Dry.Sha == drySha
 		})
 		perfReport(f, "burst", n, first, envTimes, snap, perfExtra{"last_push_ms": float64(last.Sub(first).Microseconds()) / 1000})
+		stopProf()
 	}
 
 	By("cleaning up")
