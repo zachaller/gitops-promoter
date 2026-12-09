@@ -40,6 +40,8 @@ make -s envtest >/dev/null
 setup_envtest=$(ls "$repo_root"/bin/setup-envtest-* | grep -v '\.goversion$' | head -1)
 assets=$("$setup_envtest" use "$(sed -n 's/^ENVTEST_K8S_VERSION = //p' Makefile)" --bin-dir "$repo_root/bin" -p path)
 go build -o "$repo_root/bin/scm-server" ./test/scmserver/cmd
+# scmserver runs this as git, so it can count the bytes of every smart HTTP request (see hack/bench/gitcount).
+go build -ldflags "-X main.realGit=$(command -v git)" -o "$repo_root/bin/gitcount" ./hack/bench/gitcount
 
 work=$(mktemp -d)
 cleanup() {
@@ -52,14 +54,15 @@ trap cleanup EXIT
 git worktree add -q --detach "$work/base" "$BASE_REF"
 git worktree add -q --detach "$work/head" "$HEAD_REF"
 for v in base head; do
-  cp internal/controller/perf_e2e_test.go "$work/$v/internal/controller/"
+  cp internal/controller/perf_e2e_test.go internal/controller/perf_e2e_mem_test.go "$work/$v/internal/controller/"
   echo "$v: $(git -C "$work/$v" log --oneline -1)" | tee "$OUT/$v.ref"
 done
 
 start_scm() { # data dir
   local data=$1
-  mkdir -p "$data"
-  "$repo_root/bin/scm-server" --data-dir "$data" --ca-out "$data/ca.pem" \
+  mkdir -p "$data/gitbin"
+  cp "$repo_root/bin/gitcount" "$data/gitbin/git"
+  PATH="$data/gitbin:$PATH" "$repo_root/bin/scm-server" --data-dir "$data" --ca-out "$data/ca.pem" \
     --admin-addr 127.0.0.1:$PORT_BASE --github-addr 127.0.0.1:$((PORT_BASE+1)) \
     --gitlab-addr 127.0.0.1:$((PORT_BASE+2)) --azuredevops-addr 127.0.0.1:$((PORT_BASE+3)) \
     --bitbucket-addr 127.0.0.1:$((PORT_BASE+4)) --gitea-addr 127.0.0.1:$((PORT_BASE+5)) \
@@ -90,6 +93,7 @@ run() { # version repeat latency
     PROMOTER_PERF_PHASES="$PERF_PHASES" PROMOTER_PERF_BURST="$PERF_BURST" PROMOTER_PERF_BURST_GAP="$PERF_BURST_GAP" \
     PROMOTER_PERF_LATENCY="$lat" \
     PROMOTER_PERF_OUT="$OUT/$v.jsonl" PROMOTER_PERF_ERRLOG="$OUT/$v-$rep-lat${lat:-0}-errors.log" \
+    PROMOTER_PERF_SCM_BYTES_LOG="$work/scm-$v-$rep/gitbin/bytes.log" \
     go tool ginkgo --label-filter=perf --timeout 3h internal/controller/ > "$OUT/$v-$rep-lat${lat:-0}.log" 2>&1) \
     || { echo "$v repeat $rep failed; see $OUT/$v-$rep-lat${lat:-0}.log"; tail -40 "$OUT/$v-$rep-lat${lat:-0}.log"; exit 1; }
   kill "$scm_pid"; wait "$scm_pid" 2>/dev/null || true; scm_pid=

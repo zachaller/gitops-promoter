@@ -121,6 +121,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 
 	By(fmt.Sprintf("cold start: creating %d strategies and waiting until every environment is reconciled", k))
 	snap := takePerfSnapshot(f)
+	perfMemReset()
 	start := time.Now()
 	for _, ps := range f.strategies {
 		Expect(k8sClient.Create(ctx, ps)).To(Succeed())
@@ -139,6 +140,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 			By(fmt.Sprintf("round %d: hydrating one dry commit into all %d environments", round, f.envCount()))
 			seq++
 			snap := takePerfSnapshot(f)
+			perfMemReset()
 			drySha, pushed := f.hydrateAll(ctx, seq)
 			envTimes := f.waitForEnvs(ctx, pushed, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
 				return env.Active.Dry.Sha == drySha
@@ -151,6 +153,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 		gap := perfEnvDuration("PROMOTER_PERF_BURST_GAP", 2*time.Second)
 		By(fmt.Sprintf("burst: %d dry commits %s apart, each hydrated into all %d environments, without waiting", n, gap, f.envCount()))
 		snap := takePerfSnapshot(f)
+		perfMemReset()
 		var first, last time.Time
 		var drySha string
 		for i := range n {
@@ -424,6 +427,10 @@ func takePerfSnapshot(f *perfFixture) perfSnapshot {
 		byName[mf.GetName()] = mf
 	}
 	s := perfSnapshot{counters: map[string]float64{}, childCPU: perfChildCPU() - time.Duration(perfFixtureCPU.Load())}
+	owner, name := scmTarget.repoOwnerName(f.gitRepo)
+	for k, v := range perfScmBytes("/" + owner + "/" + name) {
+		s.counters[k] = v
+	}
 	for _, c := range perfCounters {
 		mf := byName[c.family]
 		if mf == nil {
@@ -560,6 +567,7 @@ func perfReport(f *perfFixture, phase string, round int, start time.Time, envTim
 	GinkgoHelper()
 	wall := time.Since(start)
 	after, lastActivity := perfQuiesce(f, 3*time.Second, time.Minute)
+	extra = append(extra, perfMemRead())
 	settle := max(0, lastActivity.Sub(start)-wall)
 	slices.Sort(envTimes)
 	pct := func(p float64) float64 {
