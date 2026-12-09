@@ -11,6 +11,7 @@
 #   PERF_BURST     dry commits in the burst phase (default 5); PERF_BURST_GAP between them (default 2s)
 #   PERF_LATENCIES scmserver latency per request, git included, comma separated (default "0")
 #   PERF_PPROF     set to 1 to write per-phase CPU, allocation and heap profiles to $OUT/pprof/<version>-<repeat>
+#   PERF_DIAG      set to 1 to write per-phase reconcile, SCM call, pull request and event breakdowns to $OUT/diag.jsonl
 #   REPEATS        times to run the whole spec per version, alternating versions (default 2)
 #   OUT            output directory (default ./bench-results/e2e)
 #   PORT_BASE      scmserver admin port; providers use the next 7 (default 9100)
@@ -55,7 +56,7 @@ trap cleanup EXIT
 git worktree add -q --detach "$work/base" "$BASE_REF"
 git worktree add -q --detach "$work/head" "$HEAD_REF"
 for v in base head; do
-  cp internal/controller/perf_e2e_test.go internal/controller/perf_e2e_mem_test.go internal/controller/perf_e2e_pprof_test.go "$work/$v/internal/controller/"
+  cp internal/controller/perf_e2e_test.go internal/controller/perf_e2e_mem_test.go internal/controller/perf_e2e_pprof_test.go internal/controller/perf_e2e_diag_test.go "$work/$v/internal/controller/"
   echo "$v: $(git -C "$work/$v" log --oneline -1)" | tee "$OUT/$v.ref"
 done
 
@@ -96,6 +97,7 @@ run() { # version repeat latency
     PROMOTER_PERF_OUT="$OUT/$v.jsonl" PROMOTER_PERF_ERRLOG="$OUT/$v-$rep-lat${lat:-0}-errors.log" \
     PROMOTER_PERF_SCM_BYTES_LOG="$work/scm-$v-$rep/gitbin/bytes.log" \
     PROMOTER_PERF_PPROF_DIR="${PERF_PPROF:+$OUT/pprof/$v-$rep}" \
+    PROMOTER_PERF_VERSION="$v" PROMOTER_PERF_DIAG_OUT="${PERF_DIAG:+$OUT/diag.jsonl}" \
     go tool ginkgo --label-filter=perf --timeout 3h internal/controller/ > "$OUT/$v-$rep-lat${lat:-0}.log" 2>&1) \
     || { echo "$v repeat $rep failed; see $OUT/$v-$rep-lat${lat:-0}.log"; tail -40 "$OUT/$v-$rep-lat${lat:-0}.log"; exit 1; }
   kill "$scm_pid"; wait "$scm_pid" 2>/dev/null || true; scm_pid=

@@ -123,6 +123,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 	snap := takePerfSnapshot(f)
 	perfMemReset()
 	stopProf := perfProfStart(k, "cold-start")
+	diag := perfDiagStart(f)
 	start := time.Now()
 	for _, ps := range f.strategies {
 		Expect(k8sClient.Create(ctx, ps)).To(Succeed())
@@ -135,6 +136,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 	})
 	perfReport(f, "cold-start", 0, start, envTimes, snap)
 	stopProf()
+	diag.finish(ctx, f, "cold-start")
 
 	seq := 0
 	if slices.Contains(phases, "rounds") {
@@ -144,12 +146,14 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 			snap := takePerfSnapshot(f)
 			perfMemReset()
 			stopProf := perfProfStart(k, fmt.Sprintf("round%d", round))
+			diag := perfDiagStart(f)
 			drySha, pushed := f.hydrateAll(ctx, seq)
 			envTimes := f.waitForEnvs(ctx, pushed, timeout, func(env promoterv1alpha1.EnvironmentStatus) bool {
 				return env.Active.Dry.Sha == drySha
 			})
 			perfReport(f, "round", round, pushed, envTimes, snap)
 			stopProf()
+			diag.finish(ctx, f, "round")
 		}
 	}
 	if slices.Contains(phases, "burst") {
@@ -159,6 +163,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 		snap := takePerfSnapshot(f)
 		perfMemReset()
 		stopProf := perfProfStart(k, "burst")
+		diag := perfDiagStart(f)
 		var first, last time.Time
 		var drySha string
 		for i := range n {
@@ -177,6 +182,7 @@ func runPerfScenario(ctx context.Context, k, rounds int) {
 		})
 		perfReport(f, "burst", n, first, envTimes, snap, perfExtra{"last_push_ms": float64(last.Sub(first).Microseconds()) / 1000})
 		stopProf()
+		diag.finish(ctx, f, "burst")
 	}
 
 	By("cleaning up")
