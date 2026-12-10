@@ -354,7 +354,7 @@ var _ = Describe("RestoreActiveCommit Controller", func() {
 
 			// The tip is already this restore and already unblocked, the state a ChangeTransferPolicy
 			// adopt can observe after a RestoreActiveCommit stamped the note and deleted itself.
-			restoreSha := restoreActiveBranchViaGit(ctx, gitPath, testBranchDevelopment, v1Sha)
+			restoreSha := restoreActiveBranchViaGit(ctx, gitPath, testBranchDevelopment, v1Sha, true)
 			unblockAt := time.Date(2026, 10, 2, 18, 0, 0, 0, time.UTC)
 			unblockRestoreViaGit(ctx, gitPath, restoreSha, unblockAt)
 
@@ -1346,7 +1346,7 @@ var _ = Describe("Restore state on a shared active branch", func() {
 		gate := restoreGate(policy("app-one", activePathOne, restoreSha))
 		Expect(gate.isRestore).To(BeTrue())
 		Expect(gate.unblocked).To(BeFalse())
-		Expect(gate.blockedDrySha).To(Equal(dryOneV2))
+		Expect(gate.blockedDryShas).To(ConsistOf(dryOneV2))
 
 		Expect(restoreGate(policy("app-two", activePathTwo, restoreSha))).To(Equal(revertGate{}))
 	})
@@ -1357,7 +1357,7 @@ var _ = Describe("Restore state on a shared active branch", func() {
 		gate := restoreGate(policy("app-one", activePathOne, tip))
 		Expect(gate.isRestore).To(BeTrue())
 		Expect(gate.unblocked).To(BeFalse())
-		Expect(gate.blockedDrySha).To(Equal(dryOneV2))
+		Expect(gate.blockedDryShas).To(ConsistOf(dryOneV2))
 	})
 
 	It("adopts application one's restore for application one only", func() {
