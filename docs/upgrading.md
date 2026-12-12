@@ -9,6 +9,7 @@ application's promotion on a shared branch) no longer ends a restore, and a rest
 `activePath` no longer holds this one. Previously any new commit on top of a restore commit lifted its hold and deleted
 its RestoreActiveCommit. Now the environment stays held until a commit changes its `activePath` again or the restore is
 released. See [On a shared active branch](advanced-usage/rolling-back.md#on-a-shared-active-branch).
+
 ## 0.52 — Rollbacks written outside Promoter hold the environment
 
 When an environment's active branch moves back to content it had before without a RestoreActiveCommit (for example
@@ -18,8 +19,11 @@ it, and holds auto-merge in that environment until you set `spec.blockEnvironmen
 RestoreActiveCommit. The dry SHAs the rollback moved off of are not proposed again while the rollback is in force.
 Previously these rollbacks were treated as ordinary commits and promotion continued.
 
-If an environment's active tip is such a rollback when you upgrade, it is held on the first reconcile. See
-[Rollbacks written outside Promoter](advanced-usage/rolling-back.md#rollbacks-written-outside-promoter).
+If an environment's active tip is such a rollback when you upgrade, it is held on the first reconcile. Only rollbacks
+to a version within the last 100 commits of the active branch are recognized, and a ChangeTransferPolicy that is not
+owned by a PromotionStrategy does not hold them. See
+[Rollbacks written outside Promoter](advanced-usage/rolling-back.md#rollbacks-written-outside-promoter) for the
+full list of limits.
 
 Earlier rollbacks of that kind, further down the active branch, are recorded as restores in promotion history: the
 ChangeTransferPolicy writes their promotion-history notes with `Promoter-restored-from`. On the first reconcile after

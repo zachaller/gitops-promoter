@@ -20,6 +20,12 @@ const CommitStatusGateLabelPrefix = "promoter.argoproj.io/"
 // ChangeTransferPolicyLabel the change transfer policy which the proposed commit is associated with.
 const ChangeTransferPolicyLabel = "promoter.argoproj.io/change-transfer-policy"
 
+// RestoreActiveCommitAdoptedShaAnnotation is set on a RestoreActiveCommit the ChangeTransferPolicy
+// controller created for a rollback that was already on the active branch. Its value is that rollback's
+// commit. The RestoreActiveCommit controller records such an object without writing to the branch, and
+// deletes it when that commit is no longer the restore in force.
+const RestoreActiveCommitAdoptedShaAnnotation = "promoter.argoproj.io/adopted-restore-sha"
+
 // ArgoCDCommitStatusDefaultKey is the default commit status key for ArgoCDCommitStatus when spec.key is omitted.
 const ArgoCDCommitStatusDefaultKey = "argocd-health"
 

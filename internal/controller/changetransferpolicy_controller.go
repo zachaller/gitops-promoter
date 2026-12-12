@@ -1997,6 +1997,9 @@ func (r *ChangeTransferPolicyReconciler) ensureRestoreActiveCommitForRestoreTip(
 			promoterv1alpha1.ChangeTransferPolicyLabel: utils.KubeSafeLabel(ctp.Name),
 			promoterv1alpha1.EnvironmentLabel:          utils.KubeSafeLabel(ctp.Spec.ActiveBranch),
 		}),
+		// The rollback is already on the branch. Naming it keeps the RestoreActiveCommit controller
+		// from writing a new restore if the branch moves before it reconciles this object.
+		Annotations: map[string]string{promoterv1alpha1.RestoreActiveCommitAdoptedShaAnnotation: state.RestoreSha},
 		Spec: promoterv1alpha1.RestoreActiveCommitSpec{
 			PromotionStrategyRef: promoterv1alpha1.ObjectReference{Name: ps.Name},
 			Branch:               ctp.Spec.ActiveBranch,
@@ -2037,11 +2040,26 @@ func (r *ChangeTransferPolicyReconciler) evaluateRevertGate(ctx context.Context,
 	if err != nil {
 		return revertGate{}, err
 	}
+	if state.IsRestore && !state.Marked && !ownedByPromotionStrategy(ctp) {
+		// ensureRestoreActiveCommitForRestoreTip cannot mark this rollback or create the
+		// RestoreActiveCommit that releases it, so holding it would hold the environment for good.
+		log.FromContext(ctx).V(4).Info("Active tip is a rollback written outside Promoter, but the ChangeTransferPolicy has no PromotionStrategy owner; not holding it",
+			"tip", ctp.Status.Active.Hydrated.Sha)
+		return revertGate{}, nil
+	}
 	return revertGate{
 		isRestore:      state.IsRestore,
 		unblocked:      state.Unblocked,
 		blockedDryShas: state.BlockedDryShas,
 	}, nil
+}
+
+// ownedByPromotionStrategy reports whether a PromotionStrategy controls ctp (see getPromotionStrategy).
+func ownedByPromotionStrategy(ctp *promoterv1alpha1.ChangeTransferPolicy) bool {
+	psKind := reflect.TypeFor[promoterv1alpha1.PromotionStrategy]().Name()
+	return slices.ContainsFunc(ctp.OwnerReferences, func(ref metav1.OwnerReference) bool {
+		return ref.Kind == psKind && ptr.Deref(ref.Controller, false)
+	})
 }
 
 // restoreState is git.RestoreBlockState for the active tip, with the proposed commit as the promotion

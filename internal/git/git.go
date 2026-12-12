@@ -1785,6 +1785,47 @@ func (g *EnvironmentOperations) RestoreActiveBranch(ctx context.Context, activeB
 	return RestoreResult{ActiveSha: restoreSha, BlockedDrySha: state.BlockedDrySha}, nil
 }
 
+// RecordAdoptedRestore is RestoreActiveBranch for a rollback that is already on the active branch
+// (restoreSha, which restores targetSha) and was adopted by the ChangeTransferPolicy. It never writes to
+// the branch. When restoreSha is no longer the restore in force, because the branch moved after the
+// adoption, it returns ErrRestoreNotInForce instead of restoring targetSha over the newer commit; the
+// result's ActiveSha is then the active tip it found.
+func (g *EnvironmentOperations) RecordAdoptedRestore(ctx context.Context, activeBranch, activePath, targetSha, restoreSha string) (RestoreResult, error) {
+	if g.ClonePath() == "" {
+		return RestoreResult{}, fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+	}
+	if err := g.SnapshotRemoteRefs(ctx, activeBranch); err != nil {
+		log.FromContext(ctx).V(4).Info("failed to snapshot remote refs, falling back to per-ref probes", "error", err)
+	}
+	activeTip, err := g.GetBranchSha(ctx, activeBranch, "")
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if err := g.FetchNotes(ctx); err != nil {
+		return RestoreResult{}, fmt.Errorf("failed to fetch git notes: %w", err)
+	}
+	inForce, trailers, err := g.restoreCommit(ctx, activeTip, activePath)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	restoredFrom := trailers[constants.TrailerRestoredFrom]
+	if !strings.EqualFold(inForce, restoreSha) || len(restoredFrom) == 0 || restoredFrom[0] != targetSha {
+		return RestoreResult{ActiveSha: activeTip}, fmt.Errorf("%w: %q at active tip %q", ErrRestoreNotInForce, restoreSha, activeTip)
+	}
+	if err := g.refuseReleasedRestore(ctx, inForce, targetSha); err != nil {
+		return RestoreResult{}, err
+	}
+	state, err := g.RestoreBlockState(ctx, inForce, activePath, "")
+	if err != nil {
+		return RestoreResult{}, fmt.Errorf("failed to read restore state of %q on active branch %q: %w", inForce, activeBranch, err)
+	}
+	return RestoreResult{ActiveSha: inForce, BlockedDrySha: state.BlockedDrySha}, nil
+}
+
+// ErrRestoreNotInForce reports that an adopted rollback is no longer the restore in force at the active
+// tip. Nothing was written.
+var ErrRestoreNotInForce = errors.New("adopted rollback is no longer the restore in force")
+
 // createRestoreCommit commits the restore tree, writes its history note, and pushes it onto
 // activeBranch, leased against activeTip.
 func (g *EnvironmentOperations) createRestoreCommit(ctx context.Context, activeBranch, activeTip, targetSha, wantTree string) (string, error) {
@@ -1881,7 +1922,7 @@ func (g *EnvironmentOperations) CommitIsRestore(ctx context.Context, sha string)
 type RestoreBlock struct {
 	// BlockedDrySha is the newest dry SHA the rollback keeps off the branch: usually hydrator.metadata on
 	// the commit just before the rollback. Empty when sha is not a restore, has no parent, or that file
-	// is absent.
+	// is absent or not valid JSON.
 	BlockedDrySha string
 	// RestoredFrom is the commit whose content sha puts back: the first Promoter-restored-from value
 	// (note preferred, then commit trailers), or, for a rollback found by detectRollback, the newest
@@ -1998,10 +2039,11 @@ func (g *EnvironmentOperations) RestoreBlockState(ctx context.Context, sha, acti
 	}
 	for i, commit := range movedOff {
 		meta, err := g.GetShaMetadataFromFile(ctx, commit, activePath)
-		if _, malformed := errors.AsType[*MalformedHydratorMetadataError](err); malformed && i > 0 {
-			// An older version further back in a rollback chain. The version the rollback moved off of
-			// directly (i == 0) is still required; losing an older one only means it is not blocked.
-			log.FromContext(ctx).Info("Skipping unreadable hydrator.metadata on an older version a rollback moved off of; its dry SHA is not blocked",
+		if _, malformed := errors.AsType[*MalformedHydratorMetadataError](err); malformed {
+			// The file will never parse, so failing here would fail every reconcile and leave the
+			// restore impossible to record or release. The rollback is still held; only this version's
+			// dry SHA is unknown and so not blocked.
+			log.FromContext(ctx).Info("Skipping unreadable hydrator.metadata on a version a rollback moved off of; its dry SHA is not blocked",
 				"restore", restoreSha, "commit", commit, "error", err)
 			continue
 		}
@@ -2652,7 +2694,16 @@ func (g *EnvironmentOperations) restoreCommit(ctx context.Context, tip, activePa
 		if err != nil {
 			return "", nil, err
 		}
-		if restores {
+		if !restores {
+			continue
+		}
+		// A merge can make a restore from another line of history reachable (for example one brought in
+		// with the "ours" strategy). Only a restore that left activePath at the tip's content is in force.
+		live, err := g.SameContent(ctx, candidate, tip, activePath)
+		if err != nil {
+			return "", nil, err
+		}
+		if live {
 			return candidate, candidateTrailers, nil
 		}
 	}
@@ -2665,8 +2716,9 @@ func (g *EnvironmentOperations) restoreCommit(ctx context.Context, tip, activePa
 
 // restoresPath returns sha's promotion trailers and whether sha is a restore of activePath: it carries
 // Promoter-restored-from and, with an activePath, has the content the commit it names has there. A
-// restore of another path on a shared active branch carries the marker too, but leaves activePath at
-// content the named commit does not have.
+// restore of another path on a shared active branch carries the marker too, but either leaves activePath at
+// content the named commit does not have, or leaves it untouched while changing that other path (see
+// changesOnlyOtherPaths).
 func (g *EnvironmentOperations) restoresPath(ctx context.Context, sha, activePath string) (map[string][]string, bool, error) {
 	trailers, err := g.promotionTrailers(ctx, sha)
 	if err != nil {
@@ -2683,7 +2735,50 @@ func (g *EnvironmentOperations) restoresPath(ctx context.Context, sha, activePat
 	if err != nil {
 		return nil, false, err
 	}
-	return trailers, same, nil
+	if !same {
+		return trailers, false, nil
+	}
+	other, err := g.changesOnlyOtherPaths(ctx, sha, activePath)
+	if err != nil {
+		return nil, false, err
+	}
+	return trailers, !other, nil
+}
+
+// changesOnlyOtherPaths reports whether sha leaves activePath as its first parent had it while changing
+// something else. A restore of another path on a shared active branch looks like that, and when
+// activePath happens to have the same content in the commit that restore names, matching content alone
+// would make it a restore of activePath too. A commit that changes nothing at all (a restore written by
+// hand as an empty commit) is not one of these.
+func (g *EnvironmentOperations) changesOnlyOtherPaths(ctx context.Context, sha, activePath string) (bool, error) {
+	parents, err := g.GetCommitParents(ctx, sha)
+	if err != nil {
+		return false, err
+	}
+	if len(parents) == 0 {
+		return false, nil
+	}
+	pathspec := ":(literal)" + treePath(activePath)
+	entry, err := g.pathEntry(ctx, sha, pathspec)
+	if err != nil {
+		return false, err
+	}
+	parentEntry, err := g.pathEntry(ctx, parents[0], pathspec)
+	if err != nil {
+		return false, err
+	}
+	if entry != parentEntry {
+		return false, nil
+	}
+	tree, err := g.revParse(ctx, sha+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	parentTree, err := g.revParse(ctx, parents[0]+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	return tree != parentTree, nil
 }
 
 // WriteRestoreNote writes the restore commit's promotion-history note: targetSha's note with

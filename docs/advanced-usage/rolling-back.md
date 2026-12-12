@@ -136,7 +136,7 @@ A rollback is recognized by content, not by who wrote it: the environment's cont
 whole branch when `activePath` is empty) matches a version that was on the active branch before the version it
 replaced. Putting a newer version back is not a rollback: going from A to B, back to A, then to B again holds the
 environment only while A is live. When an environment is rolled back twice in a row, every version rolled back over
-stays blocked.
+stays blocked, except one whose `hydrator.metadata` cannot be read: its dry SHA is unknown, so it is skipped.
 
 Rollbacks further down the active branch are recorded too. When the ChangeTransferPolicy finds an earlier commit that
 put back content the environment had before, and nothing has marked it yet, it writes that commit's promotion-history
@@ -151,8 +151,15 @@ Limitations:
   recognized unless it was written with a RestoreActiveCommit or the script below.
 - The content has to match exactly. A rollback that only partly undoes a change, or that edits other files in
   `activePath` at the same time, is an ordinary change.
+- The comparison stops at the first commit that does not have the `activePath` directory. A rollback to a version
+  from before the directory was removed and added again is not recognized.
+- A ChangeTransferPolicy that is not owned by a PromotionStrategy does not hold these rollbacks: there would be no
+  RestoreActiveCommit to release them with. A restore that carries `Promoter-restored-from` is still held, and is
+  released with the script under [Lift the block](#lift-the-block).
 - A pull request that Promoter merged is never treated as a rollback, even when it moves the environment to older
   content (for example after the DRY branch was reset). Those promotions went through the environment's gates.
+  Promoter recognizes them by `Pull-request-id` in the commit's promotion-history note or commit message, so any
+  commit that carries it without `Promoter-restored-from` is treated the same way.
   The exception is such a promotion whose promotion-history note was never written and whose commit message lost
   Promoter's trailers (for example a squash merge that rewrites the message). Nothing in git tells it apart from a
   hand-written rollback, so once it is no longer live it is recorded as a restore in history. It never holds the

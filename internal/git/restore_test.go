@@ -846,6 +846,56 @@ var _ = Describe("RestoreActiveBranch", func() {
 		Expect(gate.BlockedDryShas).To(Equal([]string{bDry}))
 	})
 
+	// The version rolled back from may be the one whose hydrator.metadata is broken. Failing on it would fail
+	// every reconcile, so the rollback could never be adopted or released.
+	It("RestoreBlockState still holds a rollback when the version it moved off of has unreadable hydrator.metadata", func() {
+		mustGit(workDir, "checkout", "-b", "environment/development")
+		writeDry := func(content string) {
+			Expect(os.WriteFile(filepath.Join(workDir, "hydrator.metadata"), []byte(content), 0o644)).To(Succeed())
+			mustGit(workDir, "add", "hydrator.metadata")
+		}
+		writeDry(`{"drySha":"` + strings.Repeat("a", 40) + `"}`)
+		commitFile("version.txt", "A\n", "A")
+		writeDry(`not json`)
+		commitFile("version.txt", "B\n", "B with unreadable metadata")
+		writeDry(`{"drySha":"` + strings.Repeat("a", 40) + `"}`)
+		tip := commitFile("version.txt", "A\n", "back to A")
+		mustGit(workDir, "push", "-u", "origin", "environment/development")
+
+		g := newOps()
+		Expect(g.FetchBranch(GinkgoT().Context(), "environment/development")).To(Succeed())
+		gate, err := g.RestoreBlockState(GinkgoT().Context(), tip, "", "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gate.IsRestore).To(BeTrue())
+		Expect(gate.BlockedDrySha).To(BeEmpty())
+		Expect(gate.BlockedDryShas).To(BeEmpty())
+	})
+
+	It("RecordAdoptedRestore records a rollback already on the branch and never restores over a newer commit", func() {
+		v1 := commitFile("version.txt", "v1\n", "version v1")
+		mustGit(workDir, "branch", "-M", "environment/development")
+		commitFile("version.txt", "v2\n", "version v2")
+		rollback := commitFile("version.txt", "v1\n", "Revert to v1")
+		mustGit(workDir, "push", "-u", "origin", "environment/development")
+
+		g := newOps()
+		ctx := GinkgoT().Context()
+		Expect(g.FetchBranch(ctx, "environment/development")).To(Succeed())
+		Expect(g.WriteRestoreNote(ctx, rollback, v1)).To(Succeed())
+
+		recorded, err := g.RecordAdoptedRestore(ctx, "environment/development", "", v1, rollback)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorded.ActiveSha).To(Equal(rollback))
+
+		// The branch moves on before the adopted object is reconciled.
+		newer := commitFile("version.txt", "v3\n", "version v3")
+		mustGit(workDir, "push", "origin", "environment/development")
+		stale, err := g.RecordAdoptedRestore(ctx, "environment/development", "", v1, rollback)
+		Expect(err).To(MatchError(git.ErrRestoreNotInForce))
+		Expect(stale.ActiveSha).To(Equal(newer))
+		Expect(strings.Fields(mustGit(workDir, "ls-remote", "origin", "refs/heads/environment/development"))[0]).To(Equal(newer), "nothing was pushed")
+	})
+
 	It("refuses a restore of a tip that already carries Promoter-restore-unblocked-at", func() {
 		v1 := commitFile("version.txt", "v1\n", "version v1")
 		mustGit(workDir, "branch", "-M", "environment/development")
@@ -1040,6 +1090,19 @@ var _ = Describe("Restore state on a shared active branch", func() {
 	It("reports the restore only for the path it changed", func() {
 		Expect(state(restored.ActiveSha, appOne)).To(Equal(inForce()))
 		Expect(state(restored.ActiveSha, appTwo)).To(Equal(git.RestoreBlock{}))
+	})
+
+	It("does not report a restore for a path that is the same in the target and the restore commit", func() {
+		// app-two is at V2 in both the target and the restore commit, so content alone cannot tell
+		// that the restore was not for it.
+		target := commitApp(appOne, dryOneV3)
+		pushTip(commitApp(appOne, dryOneV2))
+		again, err := g.RestoreActiveBranch(GinkgoT().Context(), branch, appOne, target)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.FetchNotes(GinkgoT().Context())).To(Succeed())
+
+		Expect(state(again.ActiveSha, appOne).IsRestore).To(BeTrue())
+		Expect(state(again.ActiveSha, appTwo)).To(Equal(git.RestoreBlock{}))
 	})
 
 	It("keeps the restore in force under a commit that changes another path", func() {

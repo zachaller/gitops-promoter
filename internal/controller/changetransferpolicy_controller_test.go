@@ -5579,6 +5579,30 @@ var _ = Describe("restore decisions under later commits that leave activePath al
 		mustRunGit(workDir, "fetch", "origin", "+"+git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
 		Expect(hasNote(rollbackSha)).To(BeTrue(), "the rollback carries the restore note")
 		Expect(hasNote(tipSha)).To(BeFalse(), "the later commit is left alone")
+
+		var adopted promoterv1alpha1.RestoreActiveCommitList
+		Expect(c.List(ctx, &adopted)).To(Succeed())
+		Expect(adopted.Items).To(HaveLen(1))
+		Expect(adopted.Items[0].Annotations).To(HaveKeyWithValue(promoterv1alpha1.RestoreActiveCommitAdoptedShaAnnotation, rollbackSha),
+			"the object names the rollback it adopted, so its controller never writes a new restore")
+	})
+
+	// Without a PromotionStrategy owner the rollback cannot be marked or given a RestoreActiveCommit, so
+	// nothing could ever release a hold on it.
+	It("does not hold a rollback written outside Promoter when the policy has no PromotionStrategy owner", func() {
+		r := &ChangeTransferPolicyReconciler{Client: ctrlfake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build(), Recorder: events.NewFakeRecorder(10)}
+
+		gate, err := r.evaluateRevertGate(ctx, ctp, gitOps)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gate).To(Equal(revertGate{}))
+
+		ctp.OwnerReferences = []metav1.OwnerReference{{
+			APIVersion: promoterv1alpha1.GroupVersion.String(), Kind: "PromotionStrategy", Name: "neutral-ps", Controller: new(true),
+		}}
+		gate, err = r.evaluateRevertGate(ctx, ctp, gitOps)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gate.isRestore).To(BeTrue())
+		Expect(gate.unblocked).To(BeFalse())
 	})
 
 	It("keeps the RestoreActiveCommit that recorded the restore", func() {
