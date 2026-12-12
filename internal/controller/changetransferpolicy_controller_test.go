@@ -5588,7 +5588,7 @@ var _ = Describe("restore decisions under later commits that leave activePath al
 		var adopted promoterv1alpha1.RestoreActiveCommitList
 		Expect(c.List(ctx, &adopted)).To(Succeed())
 		Expect(adopted.Items).To(HaveLen(1))
-		Expect(adopted.Items[0].Annotations).To(HaveKeyWithValue(promoterv1alpha1.RestoreActiveCommitAdoptedShaAnnotation, rollbackSha),
+		Expect(adopted.Items[0].Spec.AdoptedSha).To(Equal(rollbackSha),
 			"the object names the rollback it adopted, so its controller never writes a new restore")
 	})
 

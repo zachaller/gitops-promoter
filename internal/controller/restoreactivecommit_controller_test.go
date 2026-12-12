@@ -158,6 +158,11 @@ var _ = Describe("RestoreActiveCommit Controller", func() {
 			})
 			Expect(err).To(MatchError(ContainSubstring("promotionStrategyRef, branch, and sha are immutable")))
 
+			err = updateSpec(func(spec *promoterv1alpha1.RestoreActiveCommitSpec) {
+				spec.AdoptedSha = "1234567890abcdef1234567890abcdef12345678"
+			})
+			Expect(err).To(MatchError(ContainSubstring("adoptedSha is immutable")))
+
 			By("still allowing metadata changes")
 			Eventually(func(g Gomega) {
 				var live promoterv1alpha1.RestoreActiveCommit

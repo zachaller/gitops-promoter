@@ -2009,13 +2009,14 @@ func (r *ChangeTransferPolicyReconciler) ensureRestoreActiveCommitForRestoreTip(
 			promoterv1alpha1.ChangeTransferPolicyLabel: utils.KubeSafeLabel(ctp.Name),
 			promoterv1alpha1.EnvironmentLabel:          utils.KubeSafeLabel(ctp.Spec.ActiveBranch),
 		}),
-		// The rollback is already on the branch. Naming it keeps the RestoreActiveCommit controller
-		// from writing a new restore if the branch moves before it reconciles this object.
-		Annotations: map[string]string{promoterv1alpha1.RestoreActiveCommitAdoptedShaAnnotation: state.RestoreSha},
 		Spec: promoterv1alpha1.RestoreActiveCommitSpec{
 			PromotionStrategyRef: promoterv1alpha1.ObjectReference{Name: ps.Name},
 			Branch:               ctp.Spec.ActiveBranch,
 			Sha:                  state.RestoredFrom,
+			// The rollback is already on the branch. Naming it keeps the RestoreActiveCommit
+			// controller from writing a new restore if the branch moves before it reconciles this
+			// object.
+			AdoptedSha: state.RestoreSha,
 		},
 	}
 	if err := r.Create(ctx, rc); err != nil {

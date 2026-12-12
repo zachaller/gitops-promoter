@@ -152,7 +152,7 @@ func (r *RestoreActiveCommitReconciler) Reconcile(ctx context.Context, req ctrl.
 	}
 
 	var restored git.RestoreResult
-	if adopted := rc.Annotations[promoterv1alpha1.RestoreActiveCommitAdoptedShaAnnotation]; adopted != "" {
+	if adopted := rc.Spec.AdoptedSha; adopted != "" {
 		// The rollback was already on the branch when the ChangeTransferPolicy created this object, so
 		// there is nothing to write. If the branch has moved since, restoring spec.sha now would roll
 		// back the newer commit, which nobody asked for.
