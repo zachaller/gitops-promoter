@@ -2385,6 +2385,7 @@ type restoreInWindow struct {
 // restoresInWindow applies rollbackFromHistory to every commit in a first-parent walk below the tip's
 // content, each against only the commits before it, and returns the ones that put back earlier
 // content: a rollback, or a move forward to content the branch had before (A, B, A, B). Newest first.
+// A commit that left the content as its parent had it is not one, even on top of a commit that is.
 // The tip, and the commits under it that share its content (the restore under later commits that
 // left activePath alone), are left to RestoreBlockState and adoption.
 func restoresInWindow(commits, contents []string) ([]restoreInWindow, error) {
@@ -2399,6 +2400,11 @@ func restoresInWindow(commits, contents []string) ([]restoreInWindow, error) {
 	for i := start; i < len(commits); i++ {
 		if contents[i] == "" {
 			break
+		}
+		if i+1 < len(commits) && contents[i+1] == contents[i] {
+			// This commit left the content as its parent had it (another app's commit on a shared
+			// branch, a file outside activePath). The commit under it is the one that put it back.
+			continue
 		}
 		result, _, err := rollbackFromHistory(commits[i:], contents[i:])
 		if err != nil {
@@ -2415,8 +2421,17 @@ func restoresInWindow(commits, contents []string) ([]restoreInWindow, error) {
 // so each active-branch move is walked for backfill once. Reset with the rollback cache's size limit.
 var (
 	backfilledTipsMu sync.Mutex
-	backfilledTips   = map[rollbackCacheKey]int{}
+	backfilledTips   = map[backfillKey]int{}
 )
+
+// backfillKey identifies a finished backfill. Unlike a detectRollback result it is not a property of the
+// commit alone: the notes are written to one repository, and a fork or mirror with the same tip has its
+// own notes ref.
+type backfillKey struct {
+	repoURL    string
+	tip        string
+	activePath string
+}
 
 // BackfillRestoreNotes marks the commits below tip that put earlier content back on the active branch
 // (see restoresInWindow) with Promoter-restored-from, so every rollback shows up as a restore in history
@@ -2438,7 +2453,7 @@ func (g *EnvironmentOperations) BackfillRestoreNotes(ctx context.Context, tip, a
 	if tip == "" {
 		return 0, nil
 	}
-	key := rollbackCacheKey{tip: strings.ToLower(tip), activePath: activePath}
+	key := backfillKey{repoURL: g.gap.GetGitHttpsRepoUrl(*g.gitRepo), tip: strings.ToLower(tip), activePath: activePath}
 	backfilledTipsMu.Lock()
 	marked, done := backfilledTips[key]
 	backfilledTipsMu.Unlock()
@@ -2488,7 +2503,9 @@ func (g *EnvironmentOperations) restoreNotesToBackfill(ctx context.Context, cand
 		return nil, fmt.Errorf("failed to prefetch history notes: %w", err)
 	}
 	payloads := map[string]map[string][]string{}
-	for _, c := range candidates {
+	// Oldest first: a candidate can restore another candidate (A, B, A, B, A), and its note copies the
+	// one being written for that commit in this same batch.
+	for _, c := range slices.Backward(candidates) {
 		note, err := g.GetHistoryNote(ctx, c.commit)
 		if err != nil {
 			return nil, fmt.Errorf("read promotion-history note for %q: %w", c.commit, err)
@@ -2501,6 +2518,12 @@ func (g *EnvironmentOperations) restoreNotesToBackfill(ctx context.Context, cand
 			return nil, fmt.Errorf("read commit trailers for %q: %w", c.commit, err)
 		}
 		if hasPromoterTrailers(trailers) {
+			continue
+		}
+		if staged, ok := payloads[c.restoredFrom]; ok {
+			payload := maps.Clone(staged)
+			payload[constants.TrailerRestoredFrom] = []string{c.restoredFrom}
+			payloads[c.commit] = payload
 			continue
 		}
 		payload, err := g.restoreNotePayload(ctx, c.restoredFrom)

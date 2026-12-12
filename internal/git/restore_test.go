@@ -591,6 +591,34 @@ var _ = Describe("RestoreActiveBranch", func() {
 			Expect(note).To(Equal(existing))
 		})
 
+		It("copies promotion details through a restore marked in the same batch", func() {
+			mustGit(workDir, "checkout", "-b", "environment/development")
+			a := writeDry(dryA, "promote a\n\nPull-request-id: 1\n")
+			writeDry(dryB, "promote b\n\nPull-request-id: 2\n")
+			firstRevert := writeDry(dryA, "Revert b")
+			writeDry(dryB, "promote b again\n\nPull-request-id: 3\n")
+			secondRevert := writeDry(dryA, "Revert b again")
+			writeDry(dryC, "promote c\n\nPull-request-id: 4\n")
+			mustGit(workDir, "push", "-u", "origin", "environment/development")
+			tip := strings.TrimSpace(mustGit(workDir, "rev-parse", "HEAD"))
+
+			g := newOps()
+			marked, err := g.BackfillRestoreNotes(GinkgoT().Context(), tip, "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(marked).To(Equal(2))
+
+			Expect(g.FetchNotes(GinkgoT().Context())).To(Succeed())
+			note, err := g.GetHistoryNote(GinkgoT().Context(), firstRevert)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(note).To(HaveKeyWithValue(constants.TrailerRestoredFrom, []string{a}))
+			Expect(note).To(HaveKeyWithValue(constants.TrailerPullRequestID, []string{"1"}))
+			// The second revert restores the first, which had no note until this batch.
+			note, err = g.GetHistoryNote(GinkgoT().Context(), secondRevert)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(note).To(HaveKeyWithValue(constants.TrailerRestoredFrom, []string{firstRevert}))
+			Expect(note).To(HaveKeyWithValue(constants.TrailerPullRequestID, []string{"1"}))
+		})
+
 		It("does not carry a released restore's Promoter-restore-unblocked-at to the restore that copies it", func() {
 			v1 := commitFile("version.txt", "v1\n", "version v1")
 			v2 := commitFile("version.txt", "v2\n", "version v2")
@@ -1264,6 +1292,7 @@ var _ = Describe("rollbackFromHistory", func() {
 		Entry("the tip itself is left out", []string{"A", "B", "A"}, nil),
 		Entry("commits under the tip that left its content alone are left out", []string{"A", "A", "B", "A"}, nil),
 		Entry("a rollback and a forward move below the tip", []string{"D", "B", "A", "B", "A"}, [][2]string{{"B@1", "B@3"}, {"A@2", "A@4"}}),
+		Entry("a commit that left the rollback's content alone is not a restore", []string{"C", "A", "A", "B", "A"}, [][2]string{{"A@2", "A@4"}}),
 		Entry("missing subtree ends the walk", []string{"C", "A", "", "A"}, nil),
 	)
 

@@ -510,6 +510,11 @@ var _ = Describe("ChangeTransferPolicy Controller", func() {
 				}, constants.EventuallyTimeout).Should(Succeed())
 
 				By("Leaving the environment unheld, with no RestoreActiveCommit")
+				// History can show the note before the ChangeTransferPolicy's own status write lands.
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, typeNamespacedName, changeTransferPolicy)).To(Succeed())
+					g.Expect(changeTransferPolicy.Status.Active.Hydrated.Sha).To(Equal(reapply))
+				}, constants.EventuallyTimeout).Should(Succeed())
 				Consistently(func(g Gomega) {
 					g.Expect(k8sClient.Get(ctx, typeNamespacedName, changeTransferPolicy)).To(Succeed())
 					g.Expect(changeTransferPolicy.Status.Active.Hydrated.Sha).To(Equal(reapply))
