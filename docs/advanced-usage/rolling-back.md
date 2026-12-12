@@ -114,12 +114,14 @@ The restore also shows up in the environment's promotion history, marked by `res
 
 If the version you rolled back from turns out to be fine, create a RestoreActiveCommit whose `sha` is the hydrated
 commit the restore moved off of. For example, after going from A to B and restoring A, restore B. This is a restore
-like any other: the earlier RestoreActiveCommit is deleted, and the new one holds the environment and blocks A until
-you set its `blockEnvironment` to `false`.
+like any other: the earlier RestoreActiveCommit is deleted, and the new one holds the environment until you set its
+`blockEnvironment` to `false`. A stays blocked for as long as that restore is in force, released or not.
 
 When you rolled back over more than one version, the versions newer than the one you put back stay blocked instead.
 For example, going from A to B to C, rolling back to A, and then restoring B blocks C, exactly like a rollback from C
-to B.
+to B. Promoter finds C by comparing the last 100 commits of the active branch (see the limitations under
+[Rollbacks written outside Promoter](#rollbacks-written-outside-promoter)). When C is further back than that, restoring
+B blocks A instead.
 
 ## Rollbacks written outside Promoter
 
