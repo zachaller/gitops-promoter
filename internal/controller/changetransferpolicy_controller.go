@@ -24,6 +24,7 @@ import (
 	"maps"
 	"path"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1770,6 +1771,9 @@ func (gate revertGate) blocksDrySha(drySha string) bool {
 	return gate.isRestore && slices.Contains(gate.blockedDryShas, drySha)
 }
 
+// drySHAPattern is the CRD validation pattern for status.restore.blockedDryShas items.
+var drySHAPattern = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
+
 // restoreStatus is the gate as status.restore reports it, or nil when nothing is held or blocked.
 func (gate revertGate) restoreStatus() *promoterv1alpha1.ChangeTransferPolicyRestoreStatus {
 	if gate.pendingRevert != "" {
@@ -1778,8 +1782,16 @@ func (gate revertGate) restoreStatus() *promoterv1alpha1.ChangeTransferPolicyRes
 	if !gate.isRestore {
 		return nil
 	}
+	// hydrator.metadata on an old commit can hold anything. A value the CRD pattern rejects would fail
+	// the whole status update, so it is left out here; the gate itself still compares against it.
+	var blocked []string
+	for _, sha := range gate.blockedDryShas {
+		if drySHAPattern.MatchString(sha) {
+			blocked = append(blocked, sha)
+		}
+	}
 	return &promoterv1alpha1.ChangeTransferPolicyRestoreStatus{
-		BlockedDryShas: gate.blockedDryShas,
+		BlockedDryShas: blocked,
 		Held:           !gate.unblocked,
 	}
 }

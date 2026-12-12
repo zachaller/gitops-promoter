@@ -5649,6 +5649,15 @@ var _ = Describe("restore decisions under later commits that leave activePath al
 	})
 })
 
+var _ = Describe("revertGate.restoreStatus", func() {
+	It("leaves out blocked dry SHAs the CRD pattern would reject", func() {
+		valid := strings.Repeat("a", 40)
+		gate := revertGate{isRestore: true, blockedDryShas: []string{"bad", valid}}
+		Expect(gate.restoreStatus()).To(Equal(&promoterv1alpha1.ChangeTransferPolicyRestoreStatus{BlockedDryShas: []string{valid}, Held: true}))
+		Expect(gate.blocksDrySha("bad")).To(BeTrue(), "the gate still compares against what hydrator.metadata said")
+	})
+})
+
 // Two policies can share a repository, tip and activePath. Only the first one to reconcile writes the
 // backfilled notes, but both histories read them.
 var _ = Describe("firstBackfillWake", func() {
