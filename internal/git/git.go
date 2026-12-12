@@ -2214,10 +2214,10 @@ type rollback struct {
 	// the tip puts back. It is also set when the tip puts back content without rolling back (A, B, A,
 	// B), in which case detectRollback reports not found.
 	RestoredFrom string
-	// RolledBackFrom lists, newest first, the commits whose content is rolled back while the tip is
-	// on the branch: the newest commit before the tip when the tip moves back, and, when that commit
-	// was itself a rollback, the commits that rollback moved off of that are newer than the tip's
-	// content, and so on.
+	// RolledBackFrom lists, most recently live first, the commits whose content is rolled back while
+	// the tip is on the branch: each version in the walk that the branch moved back off of and that is
+	// newer than the tip's content. The first is the newest commit before the tip when the tip itself
+	// moves back.
 	RolledBackFrom []string
 }
 
@@ -2258,9 +2258,9 @@ const rollbackCacheMaxEntries = 10000
 // or on the merge strategy, so a git revert or a squash-merged pull request is found the same way as
 // a Promoter restore.
 //
-// When the state tip moved off of is itself a rollback, the walk continues, so rolling back twice
-// (A, B, C, B, A) reports both B and C in RolledBackFrom. The walk stops at the first commit that has
-// no activePath subtree.
+// Every rollback in the walk counts, so rolling back twice (A, B, C, B, A) reports both B and C in
+// RolledBackFrom, and going back and forth under a rolled-back version (A, B, C, A, B, A, B) still
+// reports C. The walk stops at the first commit that has no activePath subtree.
 func (g *EnvironmentOperations) detectRollback(ctx context.Context, tip, activePath string) (rollback, bool, error) {
 	key := rollbackCacheKey{tip: strings.ToLower(tip), activePath: activePath}
 	rollbackCacheMu.Lock()
@@ -2353,16 +2353,19 @@ func rollbackFromHistory(commits, contents []string) (rollback, bool, error) {
 	}
 
 	var result rollback
-	if movesBack(0) {
-		result.RolledBackFrom = append(result.RolledBackFrom, states[1].newest)
-	}
-	// Follow the chain of rollbacks behind the tip. Every state a rollback in that chain moved off of
-	// that is newer than the tip's content stays rolled back. On a rollback tip that is every state in
-	// the chain; on a tip that puts back newer content it drops the states at or before that content.
-	for i := 1; movesBack(i); i++ {
-		if oldest[states[i+1].content] < tipAge {
-			result.RolledBackFrom = append(result.RolledBackFrom, states[i+1].newest)
+	// A version stays rolled back while the tip is on the branch when the branch once moved back off
+	// of it and it is newer than the tip's content. Every rollback in the walk counts, not only the
+	// ones directly behind the tip: in A, B, C, A, B, A, B the rollback off of C sits under two more
+	// moves between A and B, and C is still rolled back. A version that was replaced by a promotion
+	// (B in A, B, C, A) was never rolled back and is not listed.
+	listed := map[string]bool{}
+	for i := 1; i < len(states); i++ {
+		content := states[i].content
+		if !movesBack(i-1) || oldest[content] >= tipAge || listed[content] {
+			continue
 		}
+		listed[content] = true
+		result.RolledBackFrom = append(result.RolledBackFrom, states[i].newest)
 	}
 	for _, s := range states[2:] {
 		if s.content == states[0].content {
