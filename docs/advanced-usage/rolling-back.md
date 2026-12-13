@@ -383,11 +383,52 @@ echo "stamped Promoter-restore-unblocked-at ${now} on ${RESTORE_SHA}"
 This section states the rules the controllers keep, the order the ChangeTransferPolicy checks them in, and what
 happens in each case. It uses four terms:
 
-- **Rollback in force**: `activePath` (or the whole tree) currently holds content a restore put back.
+- **Rollback in force**: the environment is running a rolled-back version right now. See
+  [When a rollback is in force](#when-a-rollback-is-in-force).
 - **Held**: nothing is auto-merged. This lasts until the rollback is released.
 - **Blocked list**: the dry SHAs of the versions the rollback moved off of (`status.restore.blockedDryShas` on the
   ChangeTransferPolicy). This lasts for as long as the rollback is in force.
 - **Released**: the restore commit's promotion-history note carries `Promoter-restore-unblocked-at`.
+
+### When a rollback is in force
+
+**In force means the environment is running a rolled-back version right now.** It is true from the moment the rollback
+commit lands until a different version is promoted over it.
+
+The test: look at the last commit that changed this environment's files (its `activePath`, or the whole branch when
+there is none). If that commit was a rollback, a rollback is in force. If it was a normal promotion, none is.
+
+Releasing a rollback does not end it. After release the environment is still running the old version, so the version
+it rolled back from must still not be promoted again. That is why there are two separate states: in force says what is
+running, and released says whether auto-merge may resume.
+
+A rollback starts being in force when:
+
+- A RestoreActiveCommit writes its restore commit.
+- Someone pushes a commit marked `Promoter-restored-from` that leaves this path at the target's content.
+- An unmarked commit puts older content back and is not a promotion, for example a `git revert`.
+
+It does not end when:
+
+- The rollback is released. Release ends the hold only.
+- Commits land on top that leave this path alone, such as another application's promotion.
+- The RestoreActiveCommit is deleted.
+
+It ends when:
+
+- A commit changes this path's content and is not itself a rollback: a promotion merged by Promoter or by hand.
+- A newer rollback lands. That one is now in force, with its own blocked list and its own hold.
+
+In the table, letters are versions of the active path, oldest first, and the last one is the active tip. `A*` is a
+commit that put older content back. `X+` is a commit that left this path alone.
+
+| Active branch | In force? | Released? | Auto-merge | Blocked list |
+|---|---|---|---|---|
+| `A B C` | No | n/a | Runs | None |
+| `A B C A*` | Yes | No | Held | C |
+| `A B C A* X+` | Yes, X left the path alone | No | Held | C |
+| `A B C A*` | Yes | Yes | Runs | C |
+| `A B C A* D` | No, D replaced the content | n/a | Runs | None |
 
 ### Rules
 
@@ -480,9 +521,8 @@ deleted because the branch moved on. Only the first stamps `Promoter-restore-unb
 
 ### Scenarios
 
-In the history column, letters are versions of the active path, oldest first, and the last one is the active tip. `A*`
-is a commit that put older content back. `X+` is a commit that left this path alone. The last column names the rules
-above that decide the outcome.
+The history column uses the same notation as [When a rollback is in force](#when-a-rollback-is-in-force). The last
+column names the rules above that decide the outcome.
 
 **Everyday**
 
