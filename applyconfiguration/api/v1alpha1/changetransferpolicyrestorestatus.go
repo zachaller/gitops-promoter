@@ -46,8 +46,8 @@ type ChangeTransferPolicyRestoreStatusApplyConfiguration struct {
 	// Held is true while nothing is auto-merged in this environment: while a RestoreActiveCommit is
 	// pending, and while the rollback is in force and not released.
 	Held *bool `json:"held,omitempty"`
-	// ReleasedAt is Promoter-restore-unblocked-at from RestoreSha's promotion-history note, pushed by
-	// hand. Nil while the rollback is not released.
+	// ReleasedAt is Promoter-restore-unblocked-at from RestoreSha's promotion-history note, written by a
+	// ReleaseRestoredCommit or by hand. Nil while the rollback is not released.
 	ReleasedAt *v1.Time `json:"releasedAt,omitempty"`
 }
 

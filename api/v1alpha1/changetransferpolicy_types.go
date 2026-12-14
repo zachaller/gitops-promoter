@@ -243,8 +243,8 @@ type ChangeTransferPolicyRestoreStatus struct {
 	// +required
 	Held bool `json:"held"`
 
-	// ReleasedAt is Promoter-restore-unblocked-at from RestoreSha's promotion-history note, pushed by
-	// hand. Nil while the rollback is not released.
+	// ReleasedAt is Promoter-restore-unblocked-at from RestoreSha's promotion-history note, written by a
+	// ReleaseRestoredCommit or by hand. Nil while the rollback is not released.
 	// +optional
 	ReleasedAt *metav1.Time `json:"releasedAt,omitempty"`
 }
