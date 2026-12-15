@@ -245,3 +245,9 @@ are cached per tip. Backfill grows with the number of unmarked rollbacks found i
 three git processes per rollback, all pushed in one notes push. It runs once per tip; later tips skip
 rollbacks that already have notes. With no rollbacks at all the 1000-commit backfill still costs about
 85 ms more, which is CPU in the window scan rather than git.
+
+That 85 ms comes from `restoresInWindow`, which calls `rollbackFromHistory` on every suffix of the
+window, so its cost grows with the square of the limit. It is paid once for each new tip.
+
+With the patch applied, `go test ./internal/git/...` and the full `./internal/controller` envtest
+suite pass.
