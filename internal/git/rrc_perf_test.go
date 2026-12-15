@@ -434,7 +434,7 @@ func runRRCFlow(ctx context.Context, remote *countingRemote, repo builtRepo, env
 	var res flowResult
 	var retries atomic.Int64
 	logger := funcr.New(func(_, args string) {
-		if strings.Contains(args, "History note push rejected, retrying") {
+		if strings.Contains(args, "push rejected, retrying") {
 			retries.Add(1)
 		}
 	}, funcr.Options{Verbosity: 4})
@@ -563,6 +563,7 @@ type scenario struct {
 	sameEnv     bool // all parallel RRCs target environment 0
 	writers     int  // background goroutines pushing unrelated history notes (ChangeTransferPolicies recording merges)
 	extWriters  int  // writers outside this process (another replica, a person) pushing notes with plain git
+	extEveryMs  int  // pause between an outside writer's pushes; 0 pushes back to back (stress)
 	prewarm     bool // a ChangeTransferPolicy identity of the environment has fetched it just before (the normal case)
 }
 
@@ -715,7 +716,7 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 				wwg.Add(1)
 				go func() {
 					defer wwg.Done()
-					externalNoteWriter(t, repo, w, stop)
+					externalNoteWriter(t, repo, w, stop, time.Duration(sc.extEveryMs)*time.Millisecond)
 				}()
 			}
 			results := make([]flowResult, conc)
@@ -948,7 +949,7 @@ func prewarmCTP(t *testing.T, ops *git.EnvironmentOperations, repo builtRepo, en
 
 // externalNoteWriter pushes notes from outside the process (another controller replica, or a person
 // with git): its own plain clone, fetch, notes add, push, in a loop. No batching applies to it.
-func externalNoteWriter(t *testing.T, repo builtRepo, id int, stop <-chan struct{}) {
+func externalNoteWriter(t *testing.T, repo builtRepo, id int, stop <-chan struct{}, every time.Duration) {
 	dir, err := os.MkdirTemp("", "perf-ext-*")
 	if err != nil {
 		return
@@ -973,6 +974,13 @@ func externalNoteWriter(t *testing.T, repo builtRepo, id int, stop <-chan struct
 		obj := strings.TrimSpace(mustOutput(dir, strings.NewReader(fmt.Sprintf("ext %d %d %d", id, i, time.Now().UnixNano())), "hash-object", "-w", "--stdin"))
 		_ = run("notes", "--ref="+git.PromoterHistoryNotesRef, "add", "-f", "-m", "{}", obj)
 		_ = run("push", "-q", "origin", git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
+		if every > 0 {
+			select {
+			case <-stop:
+				return
+			case <-time.After(every):
+			}
+		}
 	}
 }
 
@@ -1006,6 +1014,8 @@ func TestRRCPerfCompare(t *testing.T) {
 		{group: "concurrency", name: "parallel=10 rtt=25ms warm", shape: ten, iters: 3, concurrency: 10, rttMs: 25, prewarm: true},
 		{group: "concurrency", name: "parallel=10 + 4 in-process note writers warm", shape: ten, iters: 3, concurrency: 10, writers: 4, prewarm: true},
 		{group: "concurrency", name: "parallel=10 + 2 out-of-process note writers warm", shape: ten, iters: 3, concurrency: 10, extWriters: 2, prewarm: true},
+		{group: "concurrency", name: "parallel=10 + 2 out-of-process writers 1 push/s warm", shape: ten, iters: 4, concurrency: 10, extWriters: 2, extEveryMs: 1000, prewarm: true},
+		{group: "concurrency", name: "parallel=10 + 4 out-of-process writers 1 push/s warm", shape: ten, iters: 4, concurrency: 10, extWriters: 4, extEveryMs: 1000, prewarm: true},
 		{group: "concurrency", name: "parallel=5 same environment warm", shape: base, iters: 4, concurrency: 5, sameEnv: true, prewarm: true},
 	}
 	only := os.Getenv("RRC_PERF_ONLY")
