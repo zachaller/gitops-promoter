@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -410,6 +411,14 @@ type flowResult struct {
 
 var flowSeq atomic.Int64
 
+func perfGitRepo() *v1alpha1.GitRepository {
+	return &v1alpha1.GitRepository{Name: "perf", Namespace: "default",
+		Spec: v1alpha1.GitRepositorySpec{
+			Fake:           &v1alpha1.FakeRepo{Owner: "perf", Name: "perf"},
+			ScmProviderRef: v1alpha1.ScmProviderObjectReference{Kind: "ScmProvider", Name: "perf"},
+		}}
+}
+
 func dirSize(path string) int64 {
 	var n int64
 	_ = filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
@@ -431,9 +440,7 @@ func runRRCFlow(ctx context.Context, remote *countingRemote, repo builtRepo, env
 	}, funcr.Options{Verbosity: 4})
 	ctx = log.IntoContext(ctx, logr.Logger(logger))
 
-	gitRepo := &v1alpha1.GitRepository{Name: "perf", Namespace: "default",
-		Spec: v1alpha1.GitRepositorySpec{Fake: &v1alpha1.FakeRepo{Owner: "perf", Name: "perf"}}}
-	ops := git.NewEnvironmentOperations(gitRepo, perfGitProvider{url: repo.url}, fmt.Sprintf("default/rrc-%d-release", flowSeq.Add(1)))
+	ops := git.NewEnvironmentOperations(perfGitRepo(), perfGitProvider{url: repo.url}, perfIdentity("ReleaseRestoredCommit", flowSeq.Add(1)))
 	branch := repo.branches[env]
 
 	start := time.Now()
@@ -446,7 +453,7 @@ func runRRCFlow(ctx context.Context, remote *countingRemote, repo builtRepo, env
 		return err
 	}
 	finish := func() flowResult {
-		_ = step("removeClone", ops.RemoveClone)
+		_ = step("cleanup", func() error { return perfRelease(ctx, ops) })
 		res.total = time.Since(start)
 		res.totalRC = remote.snapshot().sub(startRC)
 		res.retries = int(retries.Load())
@@ -454,6 +461,9 @@ func runRRCFlow(ctx context.Context, remote *countingRemote, repo builtRepo, env
 	}
 	fail := func(err error) flowResult {
 		res.outcome, res.err = "error", err
+		if perfIsBusy(err) {
+			res.outcome = "busy-requeue"
+		}
 		return finish()
 	}
 
@@ -552,6 +562,8 @@ type scenario struct {
 	concurrency int  // parallel RRCs; each on its own environment unless sameEnv
 	sameEnv     bool // all parallel RRCs target environment 0
 	writers     int  // background goroutines pushing unrelated history notes (ChangeTransferPolicies recording merges)
+	extWriters  int  // writers outside this process (another replica, a person) pushing notes with plain git
+	prewarm     bool // a ChangeTransferPolicy identity of the environment has fetched it just before (the normal case)
 }
 
 type stat struct {
@@ -599,6 +611,9 @@ type scenarioResult struct {
 	Attempts    map[string]int     `json:"attemptsUntilReleased,omitempty"`
 	DoneMs      stat               `json:"timeUntilReleasedMs"`
 	StampsLost  int                `json:"stampsLost"`
+	Build       string             `json:"build"`
+	Prewarm     bool               `json:"prewarm"`
+	BusyRequeue int                `json:"busyRequeues"`
 	doneMs      []float64
 }
 
@@ -618,7 +633,25 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 		Shape: map[string]any{"depth": sc.shape.depth, "width": sc.shape.width, "interleave": sc.shape.interleave,
 			"onTop": sc.shape.onTop, "extraNotes": sc.shape.notes, "activePath": sc.shape.activePath, "kind": sc.shape.kind,
 			"envs": max(sc.shape.envs, 1), "fileKB": sc.shape.fileKB, "writers": sc.writers, "sameEnv": sc.sameEnv},
-		RepoInfo: repoInfo(t, repo.bare),
+		RepoInfo: repoInfo(t, repo.bare), Build: perfBuild, Prewarm: sc.prewarm,
+	}
+	ctps := map[int]*git.EnvironmentOperations{}
+	// prepare puts the process in the state the scenario names before a timed flow: either a policy
+	// of each environment has just fetched it (prewarm), or nothing has (cold: no clone, empty caches).
+	prepare := func(envs ...int) {
+		if !sc.prewarm {
+			perfDropSharedClones(git.NewEnvironmentOperations(perfGitRepo(), perfGitProvider{url: repo.url}, perfIdentity("Probe", 0)))
+			git.ResetProcessCachesForPerf()
+			return
+		}
+		for _, env := range envs {
+			ops := ctps[env]
+			if ops == nil {
+				ops = git.NewEnvironmentOperations(perfGitRepo(), perfGitProvider{url: repo.url}, perfIdentity("ChangeTransferPolicy", int64(1000+env)))
+				ctps[env] = ops
+			}
+			prewarmCTP(t, ops, repo, env, sc.shape.activePath)
+		}
 	}
 	ctx := t.Context()
 
@@ -644,12 +677,12 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 	conc := max(sc.concurrency, 1)
 	if conc == 1 {
 		// One untimed warm-up so the OS page cache and http-backend binary are hot.
-		git.ResetProcessCachesForPerf()
+		prepare(0)
 		_ = runRRCFlow(ctx, remote, repo, 0, sc.shape.activePath)
 		repo.resetNotes(t)
 		for i := range sc.iters {
 			if !sc.warm {
-				git.ResetProcessCachesForPerf()
+				prepare(0)
 			}
 			if counter != nil && i == sc.iters-1 {
 				counter.reset()
@@ -664,7 +697,11 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 	} else {
 		var wall []float64
 		for range sc.iters {
-			git.ResetProcessCachesForPerf()
+			var envs []int
+			for k := range conc {
+				envs = append(envs, k%len(repo.branches))
+			}
+			prepare(envs...)
 			stop := make(chan struct{})
 			var wwg sync.WaitGroup
 			for w := range sc.writers {
@@ -674,10 +711,18 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 					backgroundNoteWriter(ctx, remote, repo, w, stop)
 				}()
 			}
+			for w := range sc.extWriters {
+				wwg.Add(1)
+				go func() {
+					defer wwg.Done()
+					externalNoteWriter(t, repo, w, stop)
+				}()
+			}
 			results := make([]flowResult, conc)
 			envOf := make([]int, conc)
 			attempts := make([]int, conc)
 			doneMs := make([]float64, conc)
+			busy := make([]int, conc)
 			var wg sync.WaitGroup
 			t0 := time.Now()
 			for k := range conc {
@@ -696,6 +741,14 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 					attempts[k] = 1
 					last := results[k]
 					for last.err != nil && attempts[k] <= 3 {
+						if perfIsBusy(last.err) && busy[k] < 30 {
+							// A note write that waited too long: the controllers requeue after 1–2 s
+							// without an error, so it does not count toward maxFastAttempts.
+							busy[k]++
+							time.Sleep(time.Second + time.Duration(rand.Int64N(int64(time.Second))))
+							last = runRRCFlow(ctx, remote, repo, env, sc.shape.activePath)
+							continue
+						}
 						time.Sleep(time.Second)
 						last = runRRCFlow(ctx, remote, repo, env, sc.shape.activePath)
 						attempts[k]++
@@ -711,6 +764,7 @@ func runScenario(t *testing.T, sc scenario, counter *gitCounter) scenarioResult 
 			wwg.Wait()
 			for k, r := range results {
 				record(r)
+				res.BusyRequeue += busy[k]
 				res.Attempts[strconv.Itoa(attempts[k])+map[bool]string{true: "", false: "+slow(5m)"}[doneMs[k] > 0]]++
 				if doneMs[k] > 0 {
 					res.doneMs = append(res.doneMs, doneMs[k])
@@ -756,12 +810,11 @@ func verifyStamped(t *testing.T, repo builtRepo, envOf []int, doneMs []float64, 
 // backgroundNoteWriter emulates ChangeTransferPolicies recording merge notes on the same notes ref
 // while RRCs run: fetch, add a note to a fresh blob, push, repeat.
 func backgroundNoteWriter(ctx context.Context, remote *countingRemote, repo builtRepo, id int, stop <-chan struct{}) {
-	gitRepo := &v1alpha1.GitRepository{Name: "perf", Namespace: "default"}
-	ops := git.NewEnvironmentOperations(gitRepo, perfGitProvider{url: repo.url}, fmt.Sprintf("default/writer-%d-%d", id, flowSeq.Add(1)))
+	ops := git.NewEnvironmentOperations(perfGitRepo(), perfGitProvider{url: repo.url}, perfIdentity("ChangeTransferPolicyHistory", flowSeq.Add(1)))
 	if err := ops.CloneRepo(ctx); err != nil {
 		return
 	}
-	defer func() { _ = ops.RemoveClone() }()
+	defer func() { _ = perfRelease(context.WithoutCancel(ctx), ops) }()
 	for i := 0; ; i++ {
 		select {
 		case <-stop:
@@ -854,15 +907,125 @@ func TestRRCPerf(t *testing.T) {
 			}
 			r := runScenario(t, sc, c)
 			results = append(results, r)
-			phases := []string{"clone", "fetchNotes", "getBranchSha", "restoreBlockState", "unblockRestore", "removeClone"}
+			phases := []string{"clone", "fetchNotes", "getBranchSha", "restoreBlockState", "unblockRestore", "cleanup"}
 			var ps []string
 			for _, p := range phases {
 				if s, ok := r.PhaseMs[p]; ok {
 					ps = append(ps, fmt.Sprintf("%s=%.1f", p, s.P50))
 				}
 			}
-			t.Logf("%-70s total p50=%7.1fms p95=%7.1fms | %s | http=%.0f down=%.0fKB up=%.1fKB clone=%.0fKB git=%d retries=%d outcomes=%v wall=%.0fms attempts=%v released p50=%.0fms max=%.0fms lost=%d errs=%.200v",
-				full, r.TotalMs.P50, r.TotalMs.P95, strings.Join(ps, " "), r.HTTPReqs, r.KBDown, r.KBUp, r.CloneKB, r.GitCalls, r.Retries, r.Outcomes, r.WallMs, r.Attempts, r.DoneMs.P50, r.DoneMs.Max, r.StampsLost, r.Errors)
+			t.Logf("%-70s total p50=%7.1fms p95=%7.1fms | %s | http=%.0f down=%.0fKB up=%.1fKB clone=%.0fKB git=%d retries=%d outcomes=%v wall=%.0fms attempts=%v released p50=%.0fms max=%.0fms lost=%d busy=%d errs=%.200v",
+				full, r.TotalMs.P50, r.TotalMs.P95, strings.Join(ps, " "), r.HTTPReqs, r.KBDown, r.KBUp, r.CloneKB, r.GitCalls, r.Retries, r.Outcomes, r.WallMs, r.Attempts, r.DoneMs.P50, r.DoneMs.Max, r.StampsLost, r.BusyRequeue, r.Errors)
+		})
+	}
+	if out := os.Getenv("RRC_PERF_OUT"); out != "" {
+		b, _ := json.MarshalIndent(results, "", "  ")
+		if err := os.WriteFile(out, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// prewarmCTP does what a ChangeTransferPolicy reconcile of the environment does before an RRC arrives:
+// fetch the notes and the active branch, and work out the restore state. Untimed.
+func prewarmCTP(t *testing.T, ops *git.EnvironmentOperations, repo builtRepo, env int, activePath string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := ops.CloneRepo(ctx); err != nil {
+		t.Fatalf("prewarm clone: %v", err)
+	}
+	if err := ops.FetchNotes(ctx); err != nil {
+		t.Fatalf("prewarm notes: %v", err)
+	}
+	tip, err := ops.GetBranchSha(ctx, repo.branches[env], "")
+	if err != nil {
+		t.Fatalf("prewarm branch: %v", err)
+	}
+	if _, err := ops.RestoreBlockState(ctx, tip, repo.branches[env], activePath, ""); err != nil {
+		t.Fatalf("prewarm restore state: %v", err)
+	}
+}
+
+// externalNoteWriter pushes notes from outside the process (another controller replica, or a person
+// with git): its own plain clone, fetch, notes add, push, in a loop. No batching applies to it.
+func externalNoteWriter(t *testing.T, repo builtRepo, id int, stop <-chan struct{}) {
+	dir, err := os.MkdirTemp("", "perf-ext-*")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	run := func(args ...string) error {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		return cmd.Run()
+	}
+	if run("init", "-q", "--bare") != nil || run("config", "remote.origin.url", repo.url) != nil {
+		return
+	}
+	for i := 0; ; i++ {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		_ = run("fetch", "-q", "origin", "+"+git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
+		obj := strings.TrimSpace(mustOutput(dir, strings.NewReader(fmt.Sprintf("ext %d %d %d", id, i, time.Now().UnixNano())), "hash-object", "-w", "--stdin"))
+		_ = run("notes", "--ref="+git.PromoterHistoryNotesRef, "add", "-f", "-m", "{}", obj)
+		_ = run("push", "-q", "origin", git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
+	}
+}
+
+// TestRRCPerfCompare is the scenario set run on both builds (see the rrc_perf_adapter_*_test.go files):
+//
+//	go test -tags rrcperf        -run TestRRCPerfCompare ./internal/git/   # RRC branch as is
+//	go test -tags 'rrcperf combo' -run TestRRCPerfCompare ./internal/git/   # merged with #2513
+func TestRRCPerfCompare(t *testing.T) {
+	base := repoShape{depth: 200, kind: "marked", envs: 1, fileKB: 2}
+	shared := repoShape{depth: 200, width: 20, interleave: 2, onTop: 200, kind: "marked", activePath: "apps/app0", envs: 1, fileKB: 2}
+	with := func(s repoShape, f func(*repoShape)) repoShape { f(&s); return s }
+	ten := with(base, func(s *repoShape) { s.envs = 10 })
+
+	scenarios := []scenario{
+		{group: "single", name: "depth=200 cold", shape: base, iters: 12},
+		{group: "single", name: "depth=200 warm", shape: base, iters: 12, prewarm: true},
+		{group: "single", name: "depth=5000 cold", shape: with(base, func(s *repoShape) { s.depth = 5000 }), iters: 6},
+		{group: "single", name: "depth=5000 warm", shape: with(base, func(s *repoShape) { s.depth = 5000 }), iters: 6, prewarm: true},
+		{group: "single", name: "depth=20000 cold", shape: with(base, func(s *repoShape) { s.depth = 20000 }), iters: 4},
+		{group: "single", name: "depth=20000 warm", shape: with(base, func(s *repoShape) { s.depth = 20000 }), iters: 4, prewarm: true},
+		{group: "single", name: "notes=50000 warm", shape: with(base, func(s *repoShape) { s.notes = 50000 }), iters: 4, prewarm: true},
+		{group: "single", name: "shared onTop=200 warm", shape: shared, iters: 8, prewarm: true},
+		{group: "single", name: "unmarked revert warm", shape: with(base, func(s *repoShape) { s.kind = "unmarked" }), iters: 8, prewarm: true},
+		{group: "single", name: "nothing in force warm", shape: with(base, func(s *repoShape) { s.kind = "none" }), iters: 8, prewarm: true},
+		{group: "single", name: "rtt=25ms warm", shape: base, iters: 6, rttMs: 25, prewarm: true},
+		{group: "single", name: "rtt=100ms warm", shape: base, iters: 4, rttMs: 100, prewarm: true},
+
+		{group: "concurrency", name: "parallel=5 warm", shape: ten, iters: 4, concurrency: 5, prewarm: true},
+		{group: "concurrency", name: "parallel=10 warm", shape: ten, iters: 4, concurrency: 10, prewarm: true},
+		{group: "concurrency", name: "parallel=10 cold", shape: ten, iters: 3, concurrency: 10},
+		{group: "concurrency", name: "parallel=10 rtt=25ms warm", shape: ten, iters: 3, concurrency: 10, rttMs: 25, prewarm: true},
+		{group: "concurrency", name: "parallel=10 + 4 in-process note writers warm", shape: ten, iters: 3, concurrency: 10, writers: 4, prewarm: true},
+		{group: "concurrency", name: "parallel=10 + 2 out-of-process note writers warm", shape: ten, iters: 3, concurrency: 10, extWriters: 2, prewarm: true},
+		{group: "concurrency", name: "parallel=5 same environment warm", shape: base, iters: 4, concurrency: 5, sameEnv: true, prewarm: true},
+	}
+	only := os.Getenv("RRC_PERF_ONLY")
+	var results []scenarioResult
+	for _, sc := range scenarios {
+		full := sc.group + "/" + sc.name
+		if only != "" && !strings.Contains(full, only) {
+			continue
+		}
+		t.Run(full, func(t *testing.T) {
+			r := runScenario(t, sc, nil)
+			results = append(results, r)
+			var ps []string
+			for _, p := range []string{"clone", "fetchNotes", "getBranchSha", "restoreBlockState", "unblockRestore", "cleanup"} {
+				if s, ok := r.PhaseMs[p]; ok {
+					ps = append(ps, fmt.Sprintf("%s=%.1f", p, s.P50))
+				}
+			}
+			t.Logf("[%s] %-55s total p50=%7.1fms p95=%7.1fms | %s | http=%.0f down=%.0fKB up=%.1fKB | retries=%d busy=%d outcomes=%v attempts=%v released p50=%.0fms max=%.0fms lost=%d",
+				perfBuild, full, r.TotalMs.P50, r.TotalMs.P95, strings.Join(ps, " "), r.HTTPReqs, r.KBDown, r.KBUp, r.Retries, r.BusyRequeue, r.Outcomes, r.Attempts, r.DoneMs.P50, r.DoneMs.Max, r.StampsLost)
 		})
 	}
 	if out := os.Getenv("RRC_PERF_OUT"); out != "" {
