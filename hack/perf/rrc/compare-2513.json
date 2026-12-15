@@ -1,0 +1,4268 @@
+{
+ "build_base": "RRC branch 2de1701",
+ "build_combo": "RRC branch 2de1701 + #2513 473d72f (local merge, see combo-rrc-plus-2513.patch)",
+ "base": [
+  {
+   "group": "single",
+   "name": "depth=200 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 12,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 12
+   },
+   "totalMs": {
+    "P50": 257.054,
+    "P95": 313.153,
+    "Max": 320.366,
+    "Mean": 265.3369166666667
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 16.258,
+     "P95": 17.577,
+     "Max": 22.3,
+     "Mean": 15.951916666666667
+    },
+    "clone": {
+     "P50": 4.412,
+     "P95": 5.218,
+     "Max": 5.293,
+     "Mean": 4.5295000000000005
+    },
+    "fetchNotes": {
+     "P50": 75.778,
+     "P95": 89.096,
+     "Max": 95.565,
+     "Mean": 77.181
+    },
+    "getBranchSha": {
+     "P50": 35.095,
+     "P95": 42.947,
+     "Max": 54.849,
+     "Mean": 36.96975
+    },
+    "restoreBlockState": {
+     "P50": 39.192,
+     "P95": 47.208,
+     "Max": 55.641,
+     "Mean": 39.97308333333334
+    },
+    "unblockRestore": {
+     "P50": 86.343,
+     "P95": 105.17,
+     "Max": 128.501,
+     "Mean": 89.42066666666666
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 92.400634765625,
+   "kbUpMean": 20.985432942708332,
+   "cloneKBMean": 164.25577799479166,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=200 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 12,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 12
+   },
+   "totalMs": {
+    "P50": 291.651,
+    "P95": 329.008,
+    "Max": 350.442,
+    "Mean": 283.82224999999994
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 16.578,
+     "P95": 20.729,
+     "Max": 67.498,
+     "Mean": 20.115416666666665
+    },
+    "clone": {
+     "P50": 5.008,
+     "P95": 5.526,
+     "Max": 6.05,
+     "Mean": 4.834583333333332
+    },
+    "fetchNotes": {
+     "P50": 78.776,
+     "P95": 93.07,
+     "Max": 102.535,
+     "Mean": 80.87374999999999
+    },
+    "getBranchSha": {
+     "P50": 38.023,
+     "P95": 47.632,
+     "Max": 48.372,
+     "Mean": 39.42491666666666
+    },
+    "restoreBlockState": {
+     "P50": 36.396,
+     "P95": 40.486,
+     "Max": 42.169,
+     "Mean": 35.83266666666666
+    },
+    "unblockRestore": {
+     "P50": 97.386,
+     "P95": 131.754,
+     "Max": 142.198,
+     "Mean": 101.31466666666667
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 92.39778645833333,
+   "kbUpMean": 20.984375,
+   "cloneKBMean": 164.255126953125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=5000 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 5000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 357.957,
+    "P95": 404.168,
+    "Max": 404.168,
+    "Mean": 366.4016666666667
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.641,
+     "P95": 7.421,
+     "Max": 7.421,
+     "Mean": 5.8628333333333345
+    },
+    "clone": {
+     "P50": 5.36,
+     "P95": 8.879,
+     "Max": 8.879,
+     "Mean": 5.8165000000000004
+    },
+    "fetchNotes": {
+     "P50": 127.874,
+     "P95": 129.525,
+     "Max": 129.525,
+     "Mean": 124.25883333333333
+    },
+    "getBranchSha": {
+     "P50": 112.942,
+     "P95": 134.805,
+     "Max": 134.805,
+     "Mean": 111.56299999999999
+    },
+    "restoreBlockState": {
+     "P50": 44.063,
+     "P95": 52.555,
+     "Max": 52.555,
+     "Mean": 45.752166666666675
+    },
+    "unblockRestore": {
+     "P50": 72.823,
+     "P95": 79.411,
+     "Max": 79.411,
+     "Mean": 72.81766666666667
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 2275.4305013020835,
+   "kbUpMean": 3.84912109375,
+   "cloneKBMean": 2951.3258463541665,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 5004,
+    "historyNotes": 5001,
+    "packKB": 4979.12890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=5000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 5000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 368.888,
+    "P95": 377.296,
+    "Max": 377.296,
+    "Mean": 356.5476666666666
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.741,
+     "P95": 6.419,
+     "Max": 6.419,
+     "Mean": 5.892333333333333
+    },
+    "clone": {
+     "P50": 5.67,
+     "P95": 6.328,
+     "Max": 6.328,
+     "Mean": 5.271166666666667
+    },
+    "fetchNotes": {
+     "P50": 124.37,
+     "P95": 129.824,
+     "Max": 129.824,
+     "Mean": 122.25283333333334
+    },
+    "getBranchSha": {
+     "P50": 122.802,
+     "P95": 126.515,
+     "Max": 126.515,
+     "Mean": 113.6565
+    },
+    "restoreBlockState": {
+     "P50": 40.372,
+     "P95": 41.087,
+     "Max": 41.087,
+     "Mean": 38.51266666666666
+    },
+    "unblockRestore": {
+     "P50": 72.945,
+     "P95": 74.601,
+     "Max": 74.601,
+     "Mean": 70.67666666666666
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 2275.52685546875,
+   "kbUpMean": 3.8499348958333335,
+   "cloneKBMean": 2951.38623046875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 5004,
+    "historyNotes": 5001,
+    "packKB": 4979.18359375
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=20000 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 20000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 655.126,
+    "P95": 706.623,
+    "Max": 706.623,
+    "Mean": 656.93975
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 10.8,
+     "P95": 12.831,
+     "Max": 12.831,
+     "Mean": 10.8235
+    },
+    "clone": {
+     "P50": 4.362,
+     "P95": 4.505,
+     "Max": 4.505,
+     "Mean": 4.25975
+    },
+    "fetchNotes": {
+     "P50": 182.809,
+     "P95": 195.89,
+     "Max": 195.89,
+     "Mean": 181.74849999999998
+    },
+    "getBranchSha": {
+     "P50": 327.078,
+     "P95": 406.205,
+     "Max": 406.205,
+     "Mean": 345.51599999999996
+    },
+    "restoreBlockState": {
+     "P50": 42.508,
+     "P95": 44.169,
+     "Max": 44.169,
+     "Mean": 41.81075
+    },
+    "unblockRestore": {
+     "P50": 74.18,
+     "P95": 75.336,
+     "Max": 75.336,
+     "Mean": 72.4655
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 8823.64404296875,
+   "kbUpMean": 3.8486328125,
+   "cloneKBMean": 11373.937744140625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 20004,
+    "historyNotes": 20001,
+    "packKB": 19518.037109375
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=20000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 20000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 701.756,
+    "P95": 765.958,
+    "Max": 765.958,
+    "Mean": 699.4175
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 10.922,
+     "P95": 11.543,
+     "Max": 11.543,
+     "Mean": 10.777249999999999
+    },
+    "clone": {
+     "P50": 5.464,
+     "P95": 5.528,
+     "Max": 5.528,
+     "Mean": 4.81175
+    },
+    "fetchNotes": {
+     "P50": 193.641,
+     "P95": 194.835,
+     "Max": 194.835,
+     "Mean": 185.31975
+    },
+    "getBranchSha": {
+     "P50": 377.566,
+     "P95": 439.5,
+     "Max": 439.5,
+     "Mean": 374.736
+    },
+    "restoreBlockState": {
+     "P50": 40.095,
+     "P95": 40.752,
+     "Max": 40.752,
+     "Mean": 38.98625
+    },
+    "unblockRestore": {
+     "P50": 86.56,
+     "P95": 92.71,
+     "Max": 92.71,
+     "Mean": 84.4665
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 8823.794189453125,
+   "kbUpMean": 3.84912109375,
+   "cloneKBMean": 11373.935302734375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 20004,
+    "historyNotes": 20001,
+    "packKB": 19518.0322265625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "notes=50000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 50000,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 425.031,
+    "P95": 446.264,
+    "Max": 446.264,
+    "Mean": 421.01800000000003
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 17.84,
+     "P95": 18.933,
+     "Max": 18.933,
+     "Mean": 17.9615
+    },
+    "clone": {
+     "P50": 5.113,
+     "P95": 5.292,
+     "Max": 5.292,
+     "Mean": 4.853999999999999
+    },
+    "fetchNotes": {
+     "P50": 209.543,
+     "P95": 217.851,
+     "Max": 217.851,
+     "Mean": 205.75225
+    },
+    "getBranchSha": {
+     "P50": 39.296,
+     "P95": 40.636,
+     "Max": 40.636,
+     "Mean": 37.199
+    },
+    "restoreBlockState": {
+     "P50": 33.603,
+     "P95": 36.091,
+     "Max": 36.091,
+     "Mean": 33.179
+    },
+    "unblockRestore": {
+     "P50": 127.289,
+     "P95": 129.284,
+     "Max": 129.284,
+     "Mean": 120.81075
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 3774.72900390625,
+   "kbUpMean": 21.1123046875,
+   "cloneKBMean": 3862.97412109375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 50204,
+    "historyNotes": 50201,
+    "packKB": 15663.494140625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "shared onTop=200 warm",
+   "shape": {
+    "activePath": "apps/app0",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 2,
+    "kind": "marked",
+    "onTop": 200,
+    "sameEnv": false,
+    "width": 20,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 8
+   },
+   "totalMs": {
+    "P50": 312.427,
+    "P95": 345.822,
+    "Max": 345.822,
+    "Mean": 306.137625
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 16.501,
+     "P95": 21.054,
+     "Max": 21.054,
+     "Mean": 16.223499999999998
+    },
+    "clone": {
+     "P50": 4.84,
+     "P95": 6.825,
+     "Max": 6.825,
+     "Mean": 4.9325
+    },
+    "fetchNotes": {
+     "P50": 77.082,
+     "P95": 107.184,
+     "Max": 107.184,
+     "Mean": 79.09549999999999
+    },
+    "getBranchSha": {
+     "P50": 48.753,
+     "P95": 55.306,
+     "Max": 55.306,
+     "Mean": 48.010749999999994
+    },
+    "restoreBlockState": {
+     "P50": 67.037,
+     "P95": 74.688,
+     "Max": 74.688,
+     "Mean": 64.976875
+    },
+    "unblockRestore": {
+     "P50": 93.555,
+     "P95": 104.408,
+     "Max": 104.408,
+     "Mean": 91.459875
+    }
+   },
+   "httpRequestsMean": 21,
+   "kbDownMean": 274.6884765625,
+   "kbUpMean": 21.3875732421875,
+   "cloneKBMean": 423.366943359375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 804,
+    "historyNotes": 201,
+    "packKB": 562.4072265625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "unmarked revert warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "unmarked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 8
+   },
+   "totalMs": {
+    "P50": 289.261,
+    "P95": 355.019,
+    "Max": 355.019,
+    "Mean": 294.92949999999996
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 17.611,
+     "P95": 22.608,
+     "Max": 22.608,
+     "Mean": 16.75575
+    },
+    "clone": {
+     "P50": 5.554,
+     "P95": 6.957,
+     "Max": 6.957,
+     "Mean": 5.657
+    },
+    "fetchNotes": {
+     "P50": 87.644,
+     "P95": 142.592,
+     "Max": 142.592,
+     "Mean": 89.41850000000001
+    },
+    "getBranchSha": {
+     "P50": 39.45,
+     "P95": 46.89,
+     "Max": 46.89,
+     "Mean": 39.8805
+    },
+    "restoreBlockState": {
+     "P50": 17.693,
+     "P95": 25.81,
+     "Max": 25.81,
+     "Mean": 18.5975
+    },
+    "unblockRestore": {
+     "P50": 119.625,
+     "P95": 151.081,
+     "Max": 151.081,
+     "Mean": 122.922375
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 86.90869140625,
+   "kbUpMean": 20.9439697265625,
+   "cloneKBMean": 168.8349609375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 203,
+    "historyNotes": 200,
+    "packKB": 204.353515625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "nothing in force warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "none",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "nothing": 8
+   },
+   "totalMs": {
+    "P50": 144.136,
+    "P95": 163.155,
+    "Max": 163.155,
+    "Mean": 146.98399999999998
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 3.751,
+     "P95": 4.172,
+     "Max": 4.172,
+     "Mean": 3.648625
+    },
+    "clone": {
+     "P50": 4.391,
+     "P95": 5.881,
+     "Max": 5.881,
+     "Mean": 4.7867500000000005
+    },
+    "fetchNotes": {
+     "P50": 73.768,
+     "P95": 84.414,
+     "Max": 84.414,
+     "Mean": 76.18025
+    },
+    "getBranchSha": {
+     "P50": 35.576,
+     "P95": 40.291,
+     "Max": 40.291,
+     "Mean": 35.1565
+    },
+    "restoreBlockState": {
+     "P50": 27.127,
+     "P95": 30.809,
+     "Max": 30.809,
+     "Mean": 27.003125
+    }
+   },
+   "httpRequestsMean": 15,
+   "kbDownMean": 86.1015625,
+   "kbUpMean": 2.7041015625,
+   "cloneKBMean": 150.2109375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 202,
+    "historyNotes": 200,
+    "packKB": 204.150390625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "rtt=25ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 25,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 768.83,
+    "P95": 794.324,
+    "Max": 794.324,
+    "Mean": 771.8301666666666
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 15.144,
+     "P95": 16.839,
+     "Max": 16.839,
+     "Mean": 14.589666666666666
+    },
+    "clone": {
+     "P50": 5.595,
+     "P95": 7.631,
+     "Max": 7.631,
+     "Mean": 5.501333333333332
+    },
+    "fetchNotes": {
+     "P50": 323.739,
+     "P95": 327.014,
+     "Max": 327.014,
+     "Mean": 320.4783333333333
+    },
+    "getBranchSha": {
+     "P50": 145.563,
+     "P95": 150.989,
+     "Max": 150.989,
+     "Mean": 145.306
+    },
+    "restoreBlockState": {
+     "P50": 90.026,
+     "P95": 93.839,
+     "Max": 93.839,
+     "Mean": 90.36516666666667
+    },
+    "unblockRestore": {
+     "P50": 195,
+     "P95": 204.2,
+     "Max": 204.2,
+     "Mean": 194.2831666666667
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 92.39697265625,
+   "kbUpMean": 20.984700520833332,
+   "cloneKBMean": 164.25553385416666,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "rtt=100ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 100,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 2206.183,
+    "P95": 2206.635,
+    "Max": 2206.635,
+    "Mean": 2193.7275
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 16.874,
+     "P95": 17.957,
+     "Max": 17.957,
+     "Mean": 16.965249999999997
+    },
+    "clone": {
+     "P50": 5.366,
+     "P95": 5.732,
+     "Max": 5.732,
+     "Mean": 5.11
+    },
+    "fetchNotes": {
+     "P50": 995.992,
+     "P95": 996.086,
+     "Max": 996.086,
+     "Mean": 994.28575
+    },
+    "getBranchSha": {
+     "P50": 446.394,
+     "P95": 446.654,
+     "Max": 446.654,
+     "Mean": 443.53225
+    },
+    "restoreBlockState": {
+     "P50": 239.221,
+     "P95": 242.32,
+     "Max": 242.32,
+     "Mean": 238.68124999999998
+    },
+    "unblockRestore": {
+     "P50": 498.419,
+     "P95": 500.373,
+     "Max": 500.373,
+     "Mean": 493.88675
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 92.400634765625,
+   "kbUpMean": 20.985107421875,
+   "cloneKBMean": 164.2548828125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=5 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 5,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 4,
+    "released": 16
+   },
+   "totalMs": {
+    "P50": 696.456,
+    "P95": 778.759,
+    "Max": 814.65,
+    "Mean": 598.7347
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 6.141,
+     "P95": 8.513,
+     "Max": 19.043,
+     "Mean": 6.756100000000001
+    },
+    "clone": {
+     "P50": 5.963,
+     "P95": 20.711,
+     "Max": 21.23,
+     "Mean": 7.9238
+    },
+    "fetchNotes": {
+     "P50": 166.879,
+     "P95": 188.534,
+     "Max": 207.452,
+     "Mean": 166.97239999999996
+    },
+    "getBranchSha": {
+     "P50": 56.675,
+     "P95": 67.38,
+     "Max": 69.982,
+     "Mean": 57.44644999999999
+    },
+    "restoreBlockState": {
+     "P50": 49.203,
+     "P95": 58.927,
+     "Max": 59.173,
+     "Mean": 49.8602
+    },
+    "unblockRestore": {
+     "P50": 409.943,
+     "P95": 482.801,
+     "Max": 535.119,
+     "Mean": 309.43535
+    }
+   },
+   "httpRequestsMean": 115.65,
+   "kbDownMean": 1832.458251953125,
+   "kbUpMean": 25.050634765625,
+   "cloneKBMean": 371.06455078125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 29,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history note after 3 attempts: failed to push history note for sha \"e7bab5b5884323ab20e2669c28633410eb2489b1\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 6ca2d4223a0b331d8c2621a30a924e4aed4e824f but expected b9f85548e8d49fe44f72b0231c4b3781a068a519        \nTo http://127.0.0.1:42577/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:42577/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: To http://127.0.0.1:42577/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:42577/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: To http://127.0.0.1:42577/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:42577/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"9fb9782919d1667ae6f59314d9962732dcf5626d\": failed to push history note after 3 attempts: failed to push history note for sha \"9fb9782919d1667ae6f59314d9962732dcf5626d\": exit status 1: To http://127.0.0.1:42577/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:42577/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+   ],
+   "wallMs": 2014.509,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 16,
+    "2": 4
+   },
+   "timeUntilReleasedMs": {
+    "P50": 697.989,
+    "P95": 2014.489,
+    "Max": 2145.394,
+    "Mean": 857.5196499999998
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 17,
+    "released": 23
+   },
+   "totalMs": {
+    "P50": 1133.045,
+    "P95": 1211.906,
+    "Max": 1252.991,
+    "Mean": 1038.029375
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 8.758,
+     "P95": 20.67,
+     "Max": 28.641,
+     "Mean": 10.48875
+    },
+    "clone": {
+     "P50": 18.394,
+     "P95": 25.6,
+     "Max": 31.232,
+     "Mean": 16.348049999999997
+    },
+    "fetchNotes": {
+     "P50": 306.876,
+     "P95": 354.977,
+     "Max": 371.717,
+     "Mean": 310.53360000000004
+    },
+    "getBranchSha": {
+     "P50": 108.31,
+     "P95": 124.32,
+     "Max": 163.678,
+     "Mean": 105.892325
+    },
+    "restoreBlockState": {
+     "P50": 97.957,
+     "P95": 117.414,
+     "Max": 137.562,
+     "Mean": 96.05417499999999
+    },
+    "unblockRestore": {
+     "P50": 585.982,
+     "P95": 645.355,
+     "Max": 685.134,
+     "Mean": 498.5310749999999
+    }
+   },
+   "httpRequestsMean": 251.9,
+   "kbDownMean": 4210.865014648438,
+   "kbUpMean": 55.3652099609375,
+   "cloneKBMean": 274.50576171875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 78,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 323ae125b03744403663041fd084a79af54a05fe but expected 11d2d3a99fb74f22b9cbd4a6863d556c4472a54c        \nTo http://127.0.0.1:39173/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:39173/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"71a545d376199778facb30be499c8d7a03a37346\": failed to push history note after 3 attempts: failed to push history note for sha \"71a545d376199778facb30be499c8d7a03a37346\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 323ae125b03744403663041fd084a79af54a05fe but expected 11d2d3a99fb74f22b9cbd4a6863d556c4472a54c        \nTo http://127.0.0.1:39173/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:39173/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"9fb9782919d1667ae6f59314d9962732dcf5626d\": failed to push history note after 3 attempts: failed to push history note for sha \"9fb9782919d1667ae6f59314d9962732dcf5626d\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 323ae125b03744403663041fd084a79af54a05fe but expected 11d2d3a99fb74f22b9cbd4a6863d556c4472a54c        \nTo http://127.0.0.1:39173/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:39173/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": failed to push history note after 3 attempts: failed to push history note for sha \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": exit status 1: To http://127.0.0.1:39173/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:39173/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 11d2d3a99fb74f22b9cbd4a6863d556c4472a54c but expected 31a09c4f53cb1dbc0bfb969974150e39a59fa840        \nTo http://127.0.0.1:39173/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:39173/perf.git'\n"
+   ],
+   "wallMs": 2961.948,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 23,
+    "2": 16,
+    "3": 1
+   },
+   "timeUntilReleasedMs": {
+    "P50": 1193.29,
+    "P95": 2951.631,
+    "Max": 4253.97,
+    "Mean": 1707.2606
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 12,
+    "released": 18
+   },
+   "totalMs": {
+    "P50": 1123.683,
+    "P95": 1280.441,
+    "Max": 1287.077,
+    "Mean": 1059.6051
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 8.367,
+     "P95": 19.524,
+     "Max": 34.653,
+     "Mean": 10.125466666666666
+    },
+    "clone": {
+     "P50": 15.197,
+     "P95": 20.03,
+     "Max": 22.641,
+     "Mean": 14.070033333333335
+    },
+    "fetchNotes": {
+     "P50": 322.292,
+     "P95": 357.062,
+     "Max": 378.07,
+     "Mean": 316.6614
+    },
+    "getBranchSha": {
+     "P50": 111.368,
+     "P95": 140.013,
+     "Max": 195.48,
+     "Mean": 112.71163333333334
+    },
+    "restoreBlockState": {
+     "P50": 106.419,
+     "P95": 155.996,
+     "Max": 162.589,
+     "Mean": 110.79393333333336
+    },
+    "unblockRestore": {
+     "P50": 567.834,
+     "P95": 681.633,
+     "Max": 698.706,
+     "Mean": 495.05453333333327
+    }
+   },
+   "httpRequestsMean": 250.33333333333334,
+   "kbDownMean": 4028.926236979167,
+   "kbUpMean": 56.73268229166667,
+   "cloneKBMean": 281.77649739583336,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 58,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 2d63a6ee4289decae9b7a894ce57fe1561220845 but expected 119ec56acea31a196bac44f6631f7177a7bbf0bb        \nTo http://127.0.0.1:46109/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:46109/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: To http://127.0.0.1:46109/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:46109/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"f335f3c3135cf3e31ea988a3a8e09c0fd01c2d03\": failed to push history note after 3 attempts: failed to push history note for sha \"f335f3c3135cf3e31ea988a3a8e09c0fd01c2d03\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 2d63a6ee4289decae9b7a894ce57fe1561220845 but expected 119ec56acea31a196bac44f6631f7177a7bbf0bb        \nTo http://127.0.0.1:46109/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:46109/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"85be91b1093ee4c549106d25168cc04817f49c7b\": failed to push history note after 3 attempts: failed to push history note for sha \"85be91b1093ee4c549106d25168cc04817f49c7b\": exit status 1: To http://127.0.0.1:46109/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:46109/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"89a4e189aca988de4e0f745b84c10e41526d9daf\": failed to push history note after 3 attempts: failed to push history note for sha \"89a4e189aca988de4e0f745b84c10e41526d9daf\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at dfc339c89a250733e4fe7db18d4b7546090c6a40 but expected 0bb59dc02cd23e2041c5fcba158121b3b4672066        \nTo http://127.0.0.1:46109/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:46109/perf.git'\n"
+   ],
+   "wallMs": 2813.149,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 18,
+    "2": 12
+   },
+   "timeUntilReleasedMs": {
+    "P50": 1207.861,
+    "P95": 2813.118,
+    "Max": 3007.413,
+    "Mean": 1639.8080000000002
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 rtt=25ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 25,
+   "warm": false,
+   "outcomes": {
+    "error": 20,
+    "released": 10
+   },
+   "totalMs": {
+    "P50": 1668.604,
+    "P95": 1778.683,
+    "Max": 1784.229,
+    "Mean": 1575.582133333333
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 7.727,
+     "P95": 13.695,
+     "Max": 15.421,
+     "Mean": 8.145033333333332
+    },
+    "clone": {
+     "P50": 16.312,
+     "P95": 27.141,
+     "Max": 29.842,
+     "Mean": 17.121433333333336
+    },
+    "fetchNotes": {
+     "P50": 489.459,
+     "P95": 508.12,
+     "Max": 516.302,
+     "Mean": 482.5034
+    },
+    "getBranchSha": {
+     "P50": 175.421,
+     "P95": 201.224,
+     "Max": 202.334,
+     "Mean": 175.72646666666665
+    },
+    "restoreBlockState": {
+     "P50": 119.606,
+     "P95": 142.978,
+     "Max": 157.151,
+     "Mean": 119.49073333333331
+    },
+    "unblockRestore": {
+     "P50": 855.238,
+     "P95": 939.622,
+     "Max": 977.306,
+     "Mean": 772.4788000000001
+    }
+   },
+   "httpRequestsMean": 262.2,
+   "kbDownMean": 4452.132356770833,
+   "kbUpMean": 52.09248046875,
+   "cloneKBMean": 145.916015625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 71,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 2dd7223f6be73b193dd0a18214faaee0d4c8b214 but expected 701ac3a2bb248de33bf9ee6f5e0ed8e51265b890        \nTo http://127.0.0.1:45005/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:45005/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"71a545d376199778facb30be499c8d7a03a37346\": failed to push history note after 3 attempts: failed to push history note for sha \"71a545d376199778facb30be499c8d7a03a37346\": exit status 1: To http://127.0.0.1:45005/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:45005/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"9fb9782919d1667ae6f59314d9962732dcf5626d\": failed to push history note after 3 attempts: failed to push history note for sha \"9fb9782919d1667ae6f59314d9962732dcf5626d\": exit status 1: To http://127.0.0.1:45005/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:45005/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history note after 3 attempts: failed to push history note for sha \"e7bab5b5884323ab20e2669c28633410eb2489b1\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 2dd7223f6be73b193dd0a18214faaee0d4c8b214 but expected 701ac3a2bb248de33bf9ee6f5e0ed8e51265b890        \nTo http://127.0.0.1:45005/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:45005/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: To http://127.0.0.1:45005/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:45005/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+   ],
+   "wallMs": 6304.34,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8642578125
+   },
+   "attemptsUntilReleased": {
+    "1": 10,
+    "2": 13,
+    "3": 7
+   },
+   "timeUntilReleasedMs": {
+    "P50": 3784.229,
+    "P95": 6304.317,
+    "Max": 6438.318,
+    "Mean": 3554.646966666667
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 4 in-process note writers warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 4
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 23,
+    "released": 7
+   },
+   "totalMs": {
+    "P50": 1734.657,
+    "P95": 1960.128,
+    "Max": 1962.382,
+    "Mean": 1620.932833333333
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 14.403,
+     "P95": 26.069,
+     "Max": 26.905,
+     "Mean": 14.942166666666667
+    },
+    "clone": {
+     "P50": 17.618,
+     "P95": 43.404,
+     "Max": 43.417,
+     "Mean": 21.6844
+    },
+    "fetchNotes": {
+     "P50": 404.3,
+     "P95": 488.393,
+     "Max": 502.54,
+     "Mean": 409.47470000000004
+    },
+    "getBranchSha": {
+     "P50": 163.994,
+     "P95": 204.554,
+     "Max": 209.514,
+     "Mean": 157.85330000000002
+    },
+    "restoreBlockState": {
+     "P50": 134.489,
+     "P95": 170.732,
+     "Max": 177.936,
+     "Mean": 132.6153666666667
+    },
+    "unblockRestore": {
+     "P50": 979.739,
+     "P95": 1145.996,
+     "Max": 1167.651,
+     "Mean": 884.2475
+    }
+   },
+   "httpRequestsMean": 406.3666666666667,
+   "kbDownMean": 6273.921875,
+   "kbUpMean": 101.05592447916666,
+   "cloneKBMean": 124.593359375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 77,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: To http://127.0.0.1:46121/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:46121/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"71a545d376199778facb30be499c8d7a03a37346\": failed to push history note after 3 attempts: failed to push history note for sha \"71a545d376199778facb30be499c8d7a03a37346\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 7bc2f58dbd21e497d8219881daaceea8c03f48a3 but expected 375fdca74e59df1febcc93a14c6b5d1345ccc690        \nTo http://127.0.0.1:46121/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:46121/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history note after 3 attempts: failed to push history note for sha \"e7bab5b5884323ab20e2669c28633410eb2489b1\": exit status 1: To http://127.0.0.1:46121/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:46121/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 7bc2f58dbd21e497d8219881daaceea8c03f48a3 but expected 375fdca74e59df1febcc93a14c6b5d1345ccc690        \nTo http://127.0.0.1:46121/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:46121/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: To http://127.0.0.1:46121/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:46121/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+   ],
+   "wallMs": 8394.489,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 7,
+    "2": 7,
+    "3": 11,
+    "4": 3,
+    "4+slow(5m)": 2
+   },
+   "timeUntilReleasedMs": {
+    "P50": 5144.945,
+    "P95": 8322.515,
+    "Max": 8394.481,
+    "Mean": 4654.783964285714
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 2 out-of-process note writers warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 17,
+    "released": 13
+   },
+   "totalMs": {
+    "P50": 1445.991,
+    "P95": 1612.76,
+    "Max": 1615.691,
+    "Mean": 1352.3207000000002
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 15.089,
+     "P95": 28.386,
+     "Max": 30.566,
+     "Mean": 16.652966666666668
+    },
+    "clone": {
+     "P50": 18.188,
+     "P95": 29.669,
+     "Max": 38.186,
+     "Mean": 19.649
+    },
+    "fetchNotes": {
+     "P50": 366.339,
+     "P95": 437.778,
+     "Max": 444.577,
+     "Mean": 368.4545
+    },
+    "getBranchSha": {
+     "P50": 119.652,
+     "P95": 156.557,
+     "Max": 171.544,
+     "Mean": 124.02549999999998
+    },
+    "restoreBlockState": {
+     "P50": 114.333,
+     "P95": 141.209,
+     "Max": 152.179,
+     "Mean": 111.37036666666667
+    },
+    "unblockRestore": {
+     "P50": 800.237,
+     "P95": 924.443,
+     "Max": 938.355,
+     "Mean": 711.9812999999999
+    }
+   },
+   "httpRequestsMean": 358.3666666666667,
+   "kbDownMean": 5348.930859375,
+   "kbUpMean": 86.82399088541666,
+   "cloneKBMean": 223.3916015625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 66,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"71a545d376199778facb30be499c8d7a03a37346\": failed to push history note after 3 attempts: failed to push history note for sha \"71a545d376199778facb30be499c8d7a03a37346\": exit status 1: To http://127.0.0.1:38589/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:38589/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"9fb9782919d1667ae6f59314d9962732dcf5626d\": failed to push history note after 3 attempts: failed to push history note for sha \"9fb9782919d1667ae6f59314d9962732dcf5626d\": exit status 1: To http://127.0.0.1:38589/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:38589/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history note after 3 attempts: failed to push history note for sha \"e7bab5b5884323ab20e2669c28633410eb2489b1\": exit status 1: To http://127.0.0.1:38589/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:38589/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": failed to push history note after 3 attempts: failed to push history note for sha \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": exit status 1: To http://127.0.0.1:38589/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:38589/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 4a68b00905e32e07553c37df20c10c75f0bdd35f but expected 8970f085f33e8c22d07cb8578ed6dac66d1d9761        \nTo http://127.0.0.1:38589/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38589/perf.git'\n"
+   ],
+   "wallMs": 5716.99,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.861328125
+   },
+   "attemptsUntilReleased": {
+    "1": 13,
+    "2": 12,
+    "3": 4,
+    "4": 1
+   },
+   "timeUntilReleasedMs": {
+    "P50": 3108.491,
+    "P95": 5716.968,
+    "Max": 6750.013,
+    "Mean": 2800.719266666667
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=5 same environment warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": true,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 5,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 20
+   },
+   "totalMs": {
+    "P50": 580.74,
+    "P95": 778.989,
+    "Max": 787.563,
+    "Mean": 583.5169
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 22.305,
+     "P95": 30.477,
+     "Max": 34.52,
+     "Mean": 22.9292
+    },
+    "clone": {
+     "P50": 6.57,
+     "P95": 20.716,
+     "Max": 22.127,
+     "Mean": 8.79655
+    },
+    "fetchNotes": {
+     "P50": 136.402,
+     "P95": 156.84,
+     "Max": 166.058,
+     "Mean": 133.74015000000003
+    },
+    "getBranchSha": {
+     "P50": 64.083,
+     "P95": 77.271,
+     "Max": 78.083,
+     "Mean": 65.0819
+    },
+    "restoreBlockState": {
+     "P50": 58.281,
+     "P95": 73.472,
+     "Max": 76.213,
+     "Mean": 58.401199999999996
+    },
+    "unblockRestore": {
+     "P50": 280.248,
+     "P95": 490.696,
+     "Max": 506.74,
+     "Mean": 293.07714999999996
+    }
+   },
+   "httpRequestsMean": 109,
+   "kbDownMean": 465.723046875,
+   "kbUpMean": 107.911669921875,
+   "cloneKBMean": 164.703076171875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 21,
+   "wallMs": 779.043,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "attemptsUntilReleased": {
+    "1": 20
+   },
+   "timeUntilReleasedMs": {
+    "P50": 580.835,
+    "P95": 779.015,
+    "Max": 787.673,
+    "Mean": 584.1509000000001
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 2 out-of-process writers 1 push/s warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 20,
+    "released": 20
+   },
+   "totalMs": {
+    "P50": 1258.942,
+    "P95": 1516.309,
+    "Max": 1524.549,
+    "Mean": 1206.737475
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 12.755,
+     "P95": 37.645,
+     "Max": 56.939,
+     "Mean": 15.3229
+    },
+    "clone": {
+     "P50": 15.429,
+     "P95": 20.276,
+     "Max": 34.746,
+     "Mean": 15.676275
+    },
+    "fetchNotes": {
+     "P50": 348.215,
+     "P95": 426.231,
+     "Max": 454.263,
+     "Mean": 354.766475
+    },
+    "getBranchSha": {
+     "P50": 108.216,
+     "P95": 141.083,
+     "Max": 159.71,
+     "Mean": 108.5806
+    },
+    "restoreBlockState": {
+     "P50": 106.419,
+     "P95": 131.178,
+     "Max": 138.539,
+     "Mean": 107.02239999999999
+    },
+    "unblockRestore": {
+     "P50": 679.63,
+     "P95": 807.825,
+     "Max": 847.076,
+     "Mean": 604.9750000000001
+    }
+   },
+   "httpRequestsMean": 279.525,
+   "kbDownMean": 4735.757055664062,
+   "kbUpMean": 67.675537109375,
+   "cloneKBMean": 237.3647705078125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 84,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history note after 3 attempts: failed to push history note for sha \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 88fc9ac00f76ce1877d9f51920c852f8a9763ca1 but expected 058198dfc6e493bc5784fba0227579b0e6298149        \nTo http://127.0.0.1:40695/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:40695/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history note after 3 attempts: failed to push history note for sha \"e7bab5b5884323ab20e2669c28633410eb2489b1\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 88fc9ac00f76ce1877d9f51920c852f8a9763ca1 but expected 058198dfc6e493bc5784fba0227579b0e6298149        \nTo http://127.0.0.1:40695/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:40695/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 88fc9ac00f76ce1877d9f51920c852f8a9763ca1 but expected 058198dfc6e493bc5784fba0227579b0e6298149        \nTo http://127.0.0.1:40695/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:40695/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": failed to push history note after 3 attempts: failed to push history note for sha \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 88fc9ac00f76ce1877d9f51920c852f8a9763ca1 but expected 058198dfc6e493bc5784fba0227579b0e6298149        \nTo http://127.0.0.1:40695/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:40695/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 058198dfc6e493bc5784fba0227579b0e6298149 but expected 7129e37e5d150b9fcd5c5ffafbe284fc176137f1        \nTo http://127.0.0.1:40695/perf.git\n ! [remote rejected] refs/notes/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:40695/perf.git'\n"
+   ],
+   "wallMs": 4560.515,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8623046875
+   },
+   "attemptsUntilReleased": {
+    "1": 20,
+    "2": 17,
+    "3": 3
+   },
+   "timeUntilReleasedMs": {
+    "P50": 2710.672,
+    "P95": 4396.964,
+    "Max": 4649.821,
+    "Mean": 2156.288
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 4 out-of-process writers 1 push/s warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 16,
+    "released": 24
+   },
+   "totalMs": {
+    "P50": 1209.871,
+    "P95": 1433.395,
+    "Max": 1452.11,
+    "Mean": 1150.59565
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 9.192,
+     "P95": 14.896,
+     "Max": 22.763,
+     "Mean": 9.5585
+    },
+    "clone": {
+     "P50": 25.047,
+     "P95": 35.091,
+     "Max": 36.776,
+     "Mean": 24.27415
+    },
+    "fetchNotes": {
+     "P50": 394.076,
+     "P95": 475.371,
+     "Max": 538.345,
+     "Mean": 406.6786499999999
+    },
+    "getBranchSha": {
+     "P50": 104.257,
+     "P95": 131.539,
+     "Max": 147.172,
+     "Mean": 105.78939999999997
+    },
+    "restoreBlockState": {
+     "P50": 91.575,
+     "P95": 117.47,
+     "Max": 127.164,
+     "Mean": 91.87535000000001
+    },
+    "unblockRestore": {
+     "P50": 595.226,
+     "P95": 715.318,
+     "Max": 761.661,
+     "Mean": 512.2324500000001
+    }
+   },
+   "httpRequestsMean": 285.525,
+   "kbDownMean": 5424.982934570313,
+   "kbUpMean": 66.32158203125,
+   "cloneKBMean": 295.949853515625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 77,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"9fb9782919d1667ae6f59314d9962732dcf5626d\": failed to push history note after 3 attempts: failed to push history note for sha \"9fb9782919d1667ae6f59314d9962732dcf5626d\": exit status 1: To http://127.0.0.1:37587/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:37587/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: To http://127.0.0.1:37587/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:37587/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": failed to push history note after 3 attempts: failed to push history note for sha \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": exit status 1: To http://127.0.0.1:37587/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:37587/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": failed to push history note after 3 attempts: failed to push history note for sha \"0ede71664ee560e09bf077ff8f616ca830d0d7de\": exit status 1: To http://127.0.0.1:37587/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:37587/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history note after 3 attempts: failed to push history note for sha \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": exit status 1: To http://127.0.0.1:37587/perf.git\n ! [rejected]        refs/notes/promoter.history -> refs/notes/promoter.history (non-fast-forward)\nerror: failed to push some refs to 'http://127.0.0.1:37587/perf.git'\nhint: Updates were rejected because a pushed branch tip is behind its remote\nhint: counterpart. If you want to integrate the remote changes, use 'git pull'\nhint: before pushing again.\nhint: See the 'Note about fast-forwards' in 'git push --help' for details.\n"
+   ],
+   "wallMs": 3172.028,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.638671875
+   },
+   "attemptsUntilReleased": {
+    "1": 24,
+    "2": 15,
+    "3": 1
+   },
+   "timeUntilReleasedMs": {
+    "P50": 1287.364,
+    "P95": 3172,
+    "Max": 4458.565,
+    "Mean": 1816.0183999999997
+   },
+   "stampsLost": 0,
+   "build": "base: RRC branch (#2553)",
+   "prewarm": true,
+   "busyRequeues": 0
+  }
+ ],
+ "combo": [
+  {
+   "group": "single",
+   "name": "depth=200 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 12,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 12
+   },
+   "totalMs": {
+    "P50": 265.651,
+    "P95": 286.437,
+    "Max": 291.214,
+    "Mean": 264.01641666666666
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.723,
+     "P95": 5.612,
+     "Max": 6.603,
+     "Mean": 4.798750000000001
+    },
+    "clone": {
+     "P50": 4.935,
+     "P95": 5.879,
+     "Max": 9.282,
+     "Mean": 5.242249999999999
+    },
+    "fetchNotes": {
+     "P50": 82.63,
+     "P95": 89.091,
+     "Max": 90.717,
+     "Mean": 81.9255
+    },
+    "getBranchSha": {
+     "P50": 36.026,
+     "P95": 38.619,
+     "Max": 46.283,
+     "Mean": 36.09491666666667
+    },
+    "restoreBlockState": {
+     "P50": 41.089,
+     "P95": 44.3,
+     "Max": 45.432,
+     "Mean": 40.952916666666674
+    },
+    "unblockRestore": {
+     "P50": 94.63,
+     "P95": 105.506,
+     "Max": 109.318,
+     "Mean": 93.57833333333336
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 92.404296875,
+   "kbUpMean": 20.985188802083332,
+   "cloneKBMean": 164.27042643229166,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=200 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 12,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 12
+   },
+   "totalMs": {
+    "P50": 157.752,
+    "P95": 167.385,
+    "Max": 177.393,
+    "Mean": 155.62033333333332
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.772,
+     "P95": 5.933,
+     "Max": 6.46,
+     "Mean": 4.886583333333333
+    },
+    "clone": {
+     "P50": 0.003,
+     "P95": 0.004,
+     "Max": 0.005,
+     "Mean": 0.0025833333333333333
+    },
+    "fetchNotes": {
+     "P50": 23.536,
+     "P95": 30.864,
+     "Max": 31.355,
+     "Mean": 24.475166666666667
+    },
+    "getBranchSha": {
+     "P50": 21.316,
+     "P95": 22.228,
+     "Max": 27.662,
+     "Mean": 20.879416666666668
+    },
+    "restoreBlockState": {
+     "P50": 12.075,
+     "P95": 15.293,
+     "Max": 17.018,
+     "Mean": 12.435416666666667
+    },
+    "unblockRestore": {
+     "P50": 94.025,
+     "P95": 98.686,
+     "Max": 104.086,
+     "Mean": 91.47125
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 18.695149739583332,
+   "cloneKBMean": 170.43123372395834,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=5000 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 5000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 352.79,
+    "P95": 376.69,
+    "Max": 376.69,
+    "Mean": 347.96450000000004
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.558,
+     "P95": 4.772,
+     "Max": 4.772,
+     "Mean": 4.495833333333334
+    },
+    "clone": {
+     "P50": 5.145,
+     "P95": 5.867,
+     "Max": 5.867,
+     "Mean": 5.1815
+    },
+    "fetchNotes": {
+     "P50": 117.523,
+     "P95": 125.161,
+     "Max": 125.161,
+     "Mean": 115.42116666666668
+    },
+    "getBranchSha": {
+     "P50": 110.632,
+     "P95": 121.69,
+     "Max": 121.69,
+     "Mean": 107.80816666666665
+    },
+    "restoreBlockState": {
+     "P50": 46.12,
+     "P95": 47.609,
+     "Max": 47.609,
+     "Mean": 44.751
+    },
+    "unblockRestore": {
+     "P50": 71.257,
+     "P95": 76.552,
+     "Max": 76.552,
+     "Mean": 69.97800000000001
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 2275.44970703125,
+   "kbUpMean": 3.849609375,
+   "cloneKBMean": 2951.283203125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 5004,
+    "historyNotes": 5001,
+    "packKB": 4979.060546875
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=5000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 5000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 127.814,
+    "P95": 130.599,
+    "Max": 130.599,
+    "Mean": 123.92766666666667
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.025,
+     "P95": 5.659,
+     "Max": 5.659,
+     "Mean": 4.7425
+    },
+    "clone": {
+     "P50": 0.002,
+     "P95": 0.003,
+     "Max": 0.003,
+     "Mean": 0.0018333333333333333
+    },
+    "fetchNotes": {
+     "P50": 22.996,
+     "P95": 24.011,
+     "Max": 24.011,
+     "Mean": 22.173666666666666
+    },
+    "getBranchSha": {
+     "P50": 18.561,
+     "P95": 21.551,
+     "Max": 21.551,
+     "Mean": 18.454333333333334
+    },
+    "restoreBlockState": {
+     "P50": 11.536,
+     "P95": 13.034,
+     "Max": 13.034,
+     "Mean": 11.257
+    },
+    "unblockRestore": {
+     "P50": 66.729,
+     "P95": 70.633,
+     "Max": 70.633,
+     "Mean": 66.89766666666667
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 1.5613606770833333,
+   "cloneKBMean": 2957.58203125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 5004,
+    "historyNotes": 5001,
+    "packKB": 4979.1767578125
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=20000 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 20000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 718.905,
+    "P95": 747.126,
+    "Max": 747.126,
+    "Mean": 717.3154999999999
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.32,
+     "P95": 4.831,
+     "Max": 4.831,
+     "Mean": 4.27125
+    },
+    "clone": {
+     "P50": 5.185,
+     "P95": 5.488,
+     "Max": 5.488,
+     "Mean": 5.0962499999999995
+    },
+    "fetchNotes": {
+     "P50": 197.669,
+     "P95": 217.101,
+     "Max": 217.101,
+     "Mean": 197.47899999999998
+    },
+    "getBranchSha": {
+     "P50": 386.047,
+     "P95": 389.379,
+     "Max": 389.379,
+     "Mean": 380.76525000000004
+    },
+    "restoreBlockState": {
+     "P50": 49.31,
+     "P95": 49.785,
+     "Max": 49.785,
+     "Mean": 47.15875
+    },
+    "unblockRestore": {
+     "P50": 83.533,
+     "P95": 87.572,
+     "Max": 87.572,
+     "Mean": 82.227
+    }
+   },
+   "httpRequestsMean": 19,
+   "kbDownMean": 8823.7705078125,
+   "kbUpMean": 3.848388671875,
+   "cloneKBMean": 11374.011474609375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 20004,
+    "historyNotes": 20001,
+    "packKB": 19518.0966796875
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "depth=20000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 20000,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 146.255,
+    "P95": 154.925,
+    "Max": 154.925,
+    "Mean": 143.755
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.197,
+     "P95": 5.824,
+     "Max": 5.824,
+     "Mean": 5.0969999999999995
+    },
+    "clone": {
+     "P50": 0.002,
+     "P95": 0.002,
+     "Max": 0.002,
+     "Mean": 0.00175
+    },
+    "fetchNotes": {
+     "P50": 23.05,
+     "P95": 25.059,
+     "Max": 25.059,
+     "Mean": 23.0785
+    },
+    "getBranchSha": {
+     "P50": 20.389,
+     "P95": 20.468,
+     "Max": 20.468,
+     "Mean": 19.3035
+    },
+    "restoreBlockState": {
+     "P50": 11.646,
+     "P95": 11.7,
+     "Max": 11.7,
+     "Mean": 11.13825
+    },
+    "unblockRestore": {
+     "P50": 86.209,
+     "P95": 91.66,
+     "Max": 91.66,
+     "Mean": 84.8125
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 1.56103515625,
+   "cloneKBMean": 11376.659423828125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 20004,
+    "historyNotes": 20001,
+    "packKB": 19518.1513671875
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "notes=50000 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 50000,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 190.142,
+    "P95": 193.805,
+    "Max": 193.805,
+    "Mean": 189.25925
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.144,
+     "P95": 6.24,
+     "Max": 6.24,
+     "Mean": 5.3685
+    },
+    "clone": {
+     "P50": 0.003,
+     "P95": 0.004,
+     "Max": 0.004,
+     "Mean": 0.003
+    },
+    "fetchNotes": {
+     "P50": 23.681,
+     "P95": 25.279,
+     "Max": 25.279,
+     "Mean": 23.5195
+    },
+    "getBranchSha": {
+     "P50": 20.812,
+     "P95": 20.891,
+     "Max": 20.891,
+     "Mean": 19.96
+    },
+    "restoreBlockState": {
+     "P50": 12.246,
+     "P95": 13.296,
+     "Max": 13.296,
+     "Mean": 11.44675
+    },
+    "unblockRestore": {
+     "P50": 129.242,
+     "P95": 129.633,
+     "Max": 129.633,
+     "Mean": 127.542
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.416015625,
+   "kbUpMean": 18.823974609375,
+   "cloneKBMean": 3870.203857421875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 50204,
+    "historyNotes": 50201,
+    "packKB": 15663.5126953125
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "shared onTop=200 warm",
+   "shape": {
+    "activePath": "apps/app0",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 2,
+    "kind": "marked",
+    "onTop": 200,
+    "sameEnv": false,
+    "width": 20,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 8
+   },
+   "totalMs": {
+    "P50": 145.939,
+    "P95": 164.046,
+    "Max": 164.046,
+    "Mean": 141.45
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.166,
+     "P95": 5.652,
+     "Max": 5.652,
+     "Mean": 4.427
+    },
+    "clone": {
+     "P50": 0,
+     "P95": 0.001,
+     "Max": 0.001,
+     "Mean": 0.000125
+    },
+    "fetchNotes": {
+     "P50": 23.907,
+     "P95": 25.026,
+     "Max": 25.026,
+     "Mean": 22.479000000000003
+    },
+    "getBranchSha": {
+     "P50": 19.238,
+     "P95": 21.041,
+     "Max": 21.041,
+     "Mean": 18.56175
+    },
+    "restoreBlockState": {
+     "P50": 17.93,
+     "P95": 22.442,
+     "Max": 22.442,
+     "Mean": 17.749375
+    },
+    "unblockRestore": {
+     "P50": 75.622,
+     "P95": 91.37,
+     "Max": 91.37,
+     "Mean": 76.961125
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 18.9140625,
+   "cloneKBMean": 425.35302734375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 804,
+    "historyNotes": 201,
+    "packKB": 562.3955078125
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "unmarked revert warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "unmarked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 8
+   },
+   "totalMs": {
+    "P50": 159.552,
+    "P95": 175.062,
+    "Max": 175.062,
+    "Mean": 158.329
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.752,
+     "P95": 5.608,
+     "Max": 5.608,
+     "Mean": 4.826625
+    },
+    "clone": {
+     "P50": 0.002,
+     "P95": 0.003,
+     "Max": 0.003,
+     "Mean": 0.002125
+    },
+    "fetchNotes": {
+     "P50": 23.488,
+     "P95": 29.65,
+     "Max": 29.65,
+     "Mean": 23.604125000000003
+    },
+    "getBranchSha": {
+     "P50": 20.805,
+     "P95": 22.78,
+     "Max": 22.78,
+     "Mean": 20.25175
+    },
+    "restoreBlockState": {
+     "P50": 18.911,
+     "P95": 21.642,
+     "Max": 21.642,
+     "Mean": 18.753875
+    },
+    "unblockRestore": {
+     "P50": 88.646,
+     "P95": 94.792,
+     "Max": 94.792,
+     "Mean": 89.28375000000001
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 18.7523193359375,
+   "cloneKBMean": 171.225830078125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 203,
+    "historyNotes": 200,
+    "packKB": 204.353515625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "nothing in force warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "none",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 8,
+   "concurrency": 1,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "nothing": 8
+   },
+   "totalMs": {
+    "P50": 53.369,
+    "P95": 61.43,
+    "Max": 61.43,
+    "Mean": 53.136500000000005
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.738,
+     "P95": 6.103,
+     "Max": 6.103,
+     "Mean": 4.82275
+    },
+    "clone": {
+     "P50": 0.002,
+     "P95": 0.003,
+     "Max": 0.003,
+     "Mean": 0.002125
+    },
+    "fetchNotes": {
+     "P50": 24.649,
+     "P95": 29.652,
+     "Max": 29.652,
+     "Mean": 24.356250000000003
+    },
+    "getBranchSha": {
+     "P50": 19.659,
+     "P95": 21.495,
+     "Max": 21.495,
+     "Mean": 19.61775
+    },
+    "restoreBlockState": {
+     "P50": 4.327,
+     "P95": 4.506,
+     "Max": 4.506,
+     "Mean": 4.030125
+    }
+   },
+   "httpRequestsMean": 4,
+   "kbDownMean": 0.6435546875,
+   "kbUpMean": 0.5126953125,
+   "cloneKBMean": 150.349609375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 202,
+    "historyNotes": 200,
+    "packKB": 204.150390625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "rtt=25ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 6,
+   "concurrency": 1,
+   "rttMs": 25,
+   "warm": false,
+   "outcomes": {
+    "released": 6
+   },
+   "totalMs": {
+    "P50": 356.234,
+    "P95": 365.223,
+    "Max": 365.223,
+    "Mean": 355.6621666666667
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.513,
+     "P95": 5.852,
+     "Max": 5.852,
+     "Mean": 5.069166666666667
+    },
+    "clone": {
+     "P50": 0.003,
+     "P95": 0.004,
+     "Max": 0.004,
+     "Mean": 0.0030000000000000005
+    },
+    "fetchNotes": {
+     "P50": 75.256,
+     "P95": 77.548,
+     "Max": 77.548,
+     "Mean": 74.80566666666667
+    },
+    "getBranchSha": {
+     "P50": 72.669,
+     "P95": 73.953,
+     "Max": 73.953,
+     "Mean": 72.01366666666667
+    },
+    "restoreBlockState": {
+     "P50": 11.923,
+     "P95": 12.98,
+     "Max": 12.98,
+     "Mean": 11.765
+    },
+    "unblockRestore": {
+     "P50": 190.993,
+     "P95": 196.9,
+     "Max": 196.9,
+     "Mean": 190.34033333333332
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 18.696451822916668,
+   "cloneKBMean": 171.22021484375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "single",
+   "name": "rtt=100ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 1,
+   "rttMs": 100,
+   "warm": false,
+   "outcomes": {
+    "released": 4
+   },
+   "totalMs": {
+    "P50": 954.492,
+    "P95": 977.326,
+    "Max": 977.326,
+    "Mean": 954.62075
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.299,
+     "P95": 6.319,
+     "Max": 6.319,
+     "Mean": 4.58775
+    },
+    "clone": {
+     "P50": 0.004,
+     "P95": 0.006,
+     "Max": 0.006,
+     "Mean": 0.0032500000000000003
+    },
+    "fetchNotes": {
+     "P50": 228.196,
+     "P95": 229.186,
+     "Max": 229.186,
+     "Mean": 225.74875
+    },
+    "getBranchSha": {
+     "P50": 225.178,
+     "P95": 226.105,
+     "Max": 226.105,
+     "Mean": 223.20974999999999
+    },
+    "restoreBlockState": {
+     "P50": 11.442,
+     "P95": 13.43,
+     "Max": 13.43,
+     "Mean": 11.055250000000001
+    },
+    "unblockRestore": {
+     "P50": 488.311,
+     "P95": 501.905,
+     "Max": 501.905,
+     "Mean": 488.6275
+    }
+   },
+   "httpRequestsMean": 8,
+   "kbDownMean": 1.296875,
+   "kbUpMean": 18.6962890625,
+   "cloneKBMean": 173.455810546875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "timeUntilReleasedMs": {
+    "P50": 0,
+    "P95": 0,
+    "Max": 0,
+    "Mean": 0
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=5 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 5,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 20
+   },
+   "totalMs": {
+    "P50": 260.508,
+    "P95": 270.96,
+    "Max": 271.878,
+    "Mean": 241.60500000000002
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 5.058,
+     "P95": 7.225,
+     "Max": 8.953,
+     "Mean": 5.424399999999999
+    },
+    "clone": {
+     "P50": 0.016,
+     "P95": 0.023,
+     "Max": 0.031,
+     "Mean": 0.016350000000000003
+    },
+    "fetchNotes": {
+     "P50": 40.283,
+     "P95": 48.684,
+     "Max": 49.452,
+     "Mean": 39.47175
+    },
+    "getBranchSha": {
+     "P50": 30.012,
+     "P95": 36.413,
+     "Max": 36.841,
+     "Mean": 29.30285
+    },
+    "restoreBlockState": {
+     "P50": 19.054,
+     "P95": 31.175,
+     "Max": 31.473,
+     "Mean": 19.17815
+    },
+    "unblockRestore": {
+     "P50": 158.406,
+     "P95": 178.496,
+     "Max": 183.227,
+     "Mean": 146.72019999999998
+    }
+   },
+   "httpRequestsMean": 27,
+   "kbDownMean": 8.81640625,
+   "kbUpMean": 5.468310546875,
+   "cloneKBMean": 833.49384765625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 271.966,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 20
+   },
+   "timeUntilReleasedMs": {
+    "P50": 260.538,
+    "P95": 271.962,
+    "Max": 274.134,
+    "Mean": 244.12855
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 40
+   },
+   "totalMs": {
+    "P50": 410.795,
+    "P95": 442.977,
+    "Max": 446.959,
+    "Mean": 398.24057500000004
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 9.162,
+     "P95": 24.727,
+     "Max": 26.642,
+     "Mean": 10.947875
+    },
+    "clone": {
+     "P50": 0.013,
+     "P95": 0.023,
+     "Max": 1.745,
+     "Mean": 0.057600000000000005
+    },
+    "fetchNotes": {
+     "P50": 74.08,
+     "P95": 85.61,
+     "Max": 91.137,
+     "Mean": 71.93710000000002
+    },
+    "getBranchSha": {
+     "P50": 56.498,
+     "P95": 76.236,
+     "Max": 90.479,
+     "Mean": 58.755449999999996
+    },
+    "restoreBlockState": {
+     "P50": 34.884,
+     "P95": 42.776,
+     "Max": 50.574,
+     "Mean": 34.151300000000006
+    },
+    "unblockRestore": {
+     "P50": 228.8,
+     "P95": 254.852,
+     "Max": 261.135,
+     "Mean": 219.16230000000002
+    }
+   },
+   "httpRequestsMean": 47.225,
+   "kbDownMean": 15.41650390625,
+   "kbUpMean": 11.523486328125,
+   "cloneKBMean": 1417.8631103515625,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 427.996,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8662109375
+   },
+   "attemptsUntilReleased": {
+    "1": 40
+   },
+   "timeUntilReleasedMs": {
+    "P50": 419.051,
+    "P95": 448.077,
+    "Max": 458.389,
+    "Mean": 405.5475
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 cold",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 30
+   },
+   "totalMs": {
+    "P50": 564.378,
+    "P95": 577.719,
+    "Max": 585.434,
+    "Mean": 545.3342
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 6.745,
+     "P95": 21.326,
+     "Max": 21.618,
+     "Mean": 8.210733333333332
+    },
+    "clone": {
+     "P50": 8.973,
+     "P95": 20.328,
+     "Max": 22.19,
+     "Mean": 11.166433333333332
+    },
+    "fetchNotes": {
+     "P50": 131.234,
+     "P95": 152.255,
+     "Max": 155.337,
+     "Mean": 132.20663333333334
+    },
+    "getBranchSha": {
+     "P50": 95.974,
+     "P95": 119.984,
+     "Max": 121.086,
+     "Mean": 95.78953333333332
+    },
+    "restoreBlockState": {
+     "P50": 112.554,
+     "P95": 131.006,
+     "Max": 144.09,
+     "Mean": 111.42423333333332
+    },
+    "unblockRestore": {
+     "P50": 190.226,
+     "P95": 224.074,
+     "Max": 228.609,
+     "Mean": 185.03870000000003
+    }
+   },
+   "httpRequestsMean": 94.6,
+   "kbDownMean": 956.20556640625,
+   "kbUpMean": 21.740006510416666,
+   "cloneKBMean": 1316.15439453125,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 570.232,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 30
+   },
+   "timeUntilReleasedMs": {
+    "P50": 564.472,
+    "P95": 577.804,
+    "Max": 585.541,
+    "Mean": 545.4455666666667
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": false,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 rtt=25ms warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 25,
+   "warm": false,
+   "outcomes": {
+    "released": 30
+   },
+   "totalMs": {
+    "P50": 667.488,
+    "P95": 688.549,
+    "Max": 692.709,
+    "Mean": 642.0055333333331
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 10.04,
+     "P95": 24.488,
+     "Max": 27.723,
+     "Mean": 11.455200000000001
+    },
+    "clone": {
+     "P50": 0.015,
+     "P95": 0.037,
+     "Max": 0.044,
+     "Mean": 0.016500000000000008
+    },
+    "fetchNotes": {
+     "P50": 107.726,
+     "P95": 124.331,
+     "Max": 127.215,
+     "Mean": 104.46870000000003
+    },
+    "getBranchSha": {
+     "P50": 88.49,
+     "P95": 107.048,
+     "Max": 107.232,
+     "Mean": 89.56593333333333
+    },
+    "restoreBlockState": {
+     "P50": 32.605,
+     "P95": 47.234,
+     "Max": 55.425,
+     "Mean": 32.068
+    },
+    "unblockRestore": {
+     "P50": 420.245,
+     "P95": 446.36,
+     "Max": 449.135,
+     "Mean": 400.7018666666667
+    }
+   },
+   "httpRequestsMean": 47.233333333333334,
+   "kbDownMean": 15.41650390625,
+   "kbUpMean": 11.964908854166667,
+   "cloneKBMean": 1384.33740234375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 673.263,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 30
+   },
+   "timeUntilReleasedMs": {
+    "P50": 670.6,
+    "P95": 692.965,
+    "Max": 700.816,
+    "Mean": 647.4912666666667
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 4 in-process note writers warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 4
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 30
+   },
+   "totalMs": {
+    "P50": 418.593,
+    "P95": 444.23,
+    "Max": 460.214,
+    "Mean": 397.9736
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 7.787,
+     "P95": 14.517,
+     "Max": 15.994,
+     "Mean": 8.315933333333334
+    },
+    "clone": {
+     "P50": 0.016,
+     "P95": 0.046,
+     "Max": 0.052,
+     "Mean": 0.019466666666666677
+    },
+    "fetchNotes": {
+     "P50": 75.968,
+     "P95": 97.491,
+     "Max": 98.816,
+     "Mean": 77.34623333333333
+    },
+    "getBranchSha": {
+     "P50": 63.305,
+     "P95": 83.902,
+     "Max": 84.674,
+     "Mean": 60.46026666666667
+    },
+    "restoreBlockState": {
+     "P50": 35.392,
+     "P95": 50.695,
+     "Max": 58.926,
+     "Mean": 36.46226666666667
+    },
+    "unblockRestore": {
+     "P50": 229.75,
+     "P95": 250.269,
+     "Max": 260.289,
+     "Mean": 211.04413333333332
+    }
+   },
+   "httpRequestsMean": 50.56666666666667,
+   "kbDownMean": 16.435221354166668,
+   "kbUpMean": 14.083723958333334,
+   "cloneKBMean": 1470.3180338541667,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 456.284,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.859375
+   },
+   "attemptsUntilReleased": {
+    "1": 30
+   },
+   "timeUntilReleasedMs": {
+    "P50": 426.811,
+    "P95": 458.105,
+    "Max": 460.334,
+    "Mean": 408.2745333333333
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 2 out-of-process note writers warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 3,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "error": 29,
+    "released": 1
+   },
+   "totalMs": {
+    "P50": 1312.818,
+    "P95": 1371.05,
+    "Max": 1375.672,
+    "Mean": 1261.645766666667
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 12.646,
+     "P95": 19.333,
+     "Max": 24.651,
+     "Mean": 12.755666666666672
+    },
+    "clone": {
+     "P50": 0.011,
+     "P95": 0.021,
+     "Max": 0.022,
+     "Mean": 0.011866666666666671
+    },
+    "fetchNotes": {
+     "P50": 91.864,
+     "P95": 119.633,
+     "Max": 119.641,
+     "Mean": 91.9361
+    },
+    "getBranchSha": {
+     "P50": 65.448,
+     "P95": 86.944,
+     "Max": 92.031,
+     "Mean": 64.30876666666666
+    },
+    "restoreBlockState": {
+     "P50": 45.393,
+     "P95": 62.879,
+     "Max": 63.767,
+     "Mean": 44.54006666666667
+    },
+    "unblockRestore": {
+     "P50": 1101.785,
+     "P95": 1148.277,
+     "Max": 1163.959,
+     "Mean": 1048.0487666666666
+    }
+   },
+   "httpRequestsMean": 217.9,
+   "kbDownMean": 1047.4217122395833,
+   "kbUpMean": 55.95836588541667,
+   "cloneKBMean": 52.102213541666664,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 17,
+   "errors": [
+    "write Promoter-restore-unblocked-at for \"7e78b559cbaf26ef797c31651fdb43073772bf3c\": failed to push history notes after 3 attempts: failed to push history notes: exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 9d18af6c601f4fc83ad38f5451978e5b0bb87b73 but expected dc8b98ecaff72edfe82820534dd1dc1cb4c183ee        \nTo http://127.0.0.1:38273/perf.git\n ! [remote rejected] refs/notes/promoter/001bf6fd413581b7f50184dd10a63742/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38273/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"71a545d376199778facb30be499c8d7a03a37346\": failed to push history notes after 3 attempts: failed to push history notes: exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 9d18af6c601f4fc83ad38f5451978e5b0bb87b73 but expected dc8b98ecaff72edfe82820534dd1dc1cb4c183ee        \nTo http://127.0.0.1:38273/perf.git\n ! [remote rejected] refs/notes/promoter/001bf6fd413581b7f50184dd10a63742/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38273/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"e7bab5b5884323ab20e2669c28633410eb2489b1\": failed to push history notes after 3 attempts: failed to push history notes: exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 9d18af6c601f4fc83ad38f5451978e5b0bb87b73 but expected dc8b98ecaff72edfe82820534dd1dc1cb4c183ee        \nTo http://127.0.0.1:38273/perf.git\n ! [remote rejected] refs/notes/promoter/001bf6fd413581b7f50184dd10a63742/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38273/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"6f4d7c295987503416a0a156ddc5fb0266a8ec37\": failed to push history notes after 3 attempts: failed to push history notes: exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 9d18af6c601f4fc83ad38f5451978e5b0bb87b73 but expected dc8b98ecaff72edfe82820534dd1dc1cb4c183ee        \nTo http://127.0.0.1:38273/perf.git\n ! [remote rejected] refs/notes/promoter/001bf6fd413581b7f50184dd10a63742/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38273/perf.git'\n",
+    "write Promoter-restore-unblocked-at for \"a1b96e3572105ac1d37d9a4ea7ab577620fad02f\": failed to push history notes after 3 attempts: failed to push history notes: exit status 1: remote: error: cannot lock ref 'refs/notes/promoter.history': is at 9d18af6c601f4fc83ad38f5451978e5b0bb87b73 but expected dc8b98ecaff72edfe82820534dd1dc1cb4c183ee        \nTo http://127.0.0.1:38273/perf.git\n ! [remote rejected] refs/notes/promoter/001bf6fd413581b7f50184dd10a63742/promoter.history -> refs/notes/promoter.history (failed to update ref)\nerror: failed to push some refs to 'http://127.0.0.1:38273/perf.git'\n"
+   ],
+   "wallMs": 7956.209,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8583984375
+   },
+   "attemptsUntilReleased": {
+    "1": 1,
+    "2": 5,
+    "3": 2,
+    "4": 3,
+    "4+slow(5m)": 19
+   },
+   "timeUntilReleasedMs": {
+    "P50": 2798.964,
+    "P95": 7327.674,
+    "Max": 7327.674,
+    "Mean": 4033.7658181818183
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=5 same environment warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 1,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": true,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 5,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 20
+   },
+   "totalMs": {
+    "P50": 218.476,
+    "P95": 237.405,
+    "Max": 237.632,
+    "Mean": 207.5788
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 4.084,
+     "P95": 8.08,
+     "Max": 9.402,
+     "Mean": 4.8427500000000006
+    },
+    "clone": {
+     "P50": 0.012,
+     "P95": 0.018,
+     "Max": 0.051,
+     "Mean": 0.014199999999999999
+    },
+    "fetchNotes": {
+     "P50": 34.788,
+     "P95": 45.579,
+     "Max": 47.263,
+     "Mean": 35.1036
+    },
+    "getBranchSha": {
+     "P50": 25.875,
+     "P95": 36.416,
+     "Max": 36.93,
+     "Mean": 26.961299999999994
+    },
+    "restoreBlockState": {
+     "P50": 15.762,
+     "P95": 25.441,
+     "Max": 28.435,
+     "Mean": 16.106099999999998
+    },
+    "unblockRestore": {
+     "P50": 126.927,
+     "P95": 150.552,
+     "Max": 151.377,
+     "Mean": 122.95589999999997
+    }
+   },
+   "httpRequestsMean": 27.15,
+   "kbDownMean": 4.39375,
+   "kbUpMean": 21.528125,
+   "cloneKBMean": 167.92724609375,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 0,
+   "wallMs": 229.724,
+   "repo": {
+    "commits": 204,
+    "historyNotes": 201,
+    "packKB": 204.8837890625
+   },
+   "attemptsUntilReleased": {
+    "1": 20
+   },
+   "timeUntilReleasedMs": {
+    "P50": 218.685,
+    "P95": 237.66,
+    "Max": 238.474,
+    "Mean": 209.84864999999996
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 2 out-of-process writers 1 push/s warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 40
+   },
+   "totalMs": {
+    "P50": 517.655,
+    "P95": 614.822,
+    "Max": 618.093,
+    "Mean": 521.7139249999999
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 9.127,
+     "P95": 14.266,
+     "Max": 16.535,
+     "Mean": 8.924475000000001
+    },
+    "clone": {
+     "P50": 0.012,
+     "P95": 0.03,
+     "Max": 0.037,
+     "Mean": 0.013625000000000007
+    },
+    "fetchNotes": {
+     "P50": 73.188,
+     "P95": 96.573,
+     "Max": 97.011,
+     "Mean": 72.812625
+    },
+    "getBranchSha": {
+     "P50": 58.011,
+     "P95": 76.319,
+     "Max": 88.224,
+     "Mean": 58.94907500000001
+    },
+    "restoreBlockState": {
+     "P50": 37.232,
+     "P95": 50.834,
+     "Max": 55.426,
+     "Mean": 36.7798
+    },
+    "unblockRestore": {
+     "P50": 339.761,
+     "P95": 408.77,
+     "Max": 418.482,
+     "Mean": 341.20899999999995
+    }
+   },
+   "httpRequestsMean": 66.25,
+   "kbDownMean": 594.9615234375,
+   "kbUpMean": 15.5962890625,
+   "cloneKBMean": 1547.4050537109374,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 4,
+   "wallMs": 544.749,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.8623046875
+   },
+   "attemptsUntilReleased": {
+    "1": 40
+   },
+   "timeUntilReleasedMs": {
+    "P50": 524.239,
+    "P95": 614.851,
+    "Max": 618.569,
+    "Mean": 528.0761749999999
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  },
+  {
+   "group": "concurrency",
+   "name": "parallel=10 + 4 out-of-process writers 1 push/s warm",
+   "shape": {
+    "activePath": "",
+    "depth": 200,
+    "envs": 10,
+    "extraNotes": 0,
+    "fileKB": 2,
+    "interleave": 0,
+    "kind": "marked",
+    "onTop": 0,
+    "sameEnv": false,
+    "width": 0,
+    "writers": 0
+   },
+   "iters": 4,
+   "concurrency": 10,
+   "rttMs": 0,
+   "warm": false,
+   "outcomes": {
+    "released": 40
+   },
+   "totalMs": {
+    "P50": 641.862,
+    "P95": 750.385,
+    "Max": 752.764,
+    "Mean": 653.25035
+   },
+   "phaseMs": {
+    "cleanup": {
+     "P50": 10.047,
+     "P95": 16.043,
+     "Max": 20.646,
+     "Mean": 10.411024999999999
+    },
+    "clone": {
+     "P50": 0.015,
+     "P95": 0.038,
+     "Max": 0.052,
+     "Mean": 0.01750000000000001
+    },
+    "fetchNotes": {
+     "P50": 100.537,
+     "P95": 121.808,
+     "Max": 126.263,
+     "Mean": 98.22652500000001
+    },
+    "getBranchSha": {
+     "P50": 79.734,
+     "P95": 111.068,
+     "Max": 121.895,
+     "Mean": 79.92107500000002
+    },
+    "restoreBlockState": {
+     "P50": 48.957,
+     "P95": 72.763,
+     "Max": 77.937,
+     "Mean": 50.86222499999999
+    },
+    "unblockRestore": {
+     "P50": 413.386,
+     "P95": 484.113,
+     "Max": 487.134,
+     "Mean": 409.78635
+    }
+   },
+   "httpRequestsMean": 80.225,
+   "kbDownMean": 1107.232958984375,
+   "kbUpMean": 17.0695556640625,
+   "cloneKBMean": 1578.999951171875,
+   "gitSubprocesses": 0,
+   "gitSubprocessesByCommand": null,
+   "notesPushRetries": 4,
+   "wallMs": 709.484,
+   "repo": {
+    "commits": 2013,
+    "historyNotes": 2010,
+    "packKB": 2021.6376953125
+   },
+   "attemptsUntilReleased": {
+    "1": 40
+   },
+   "timeUntilReleasedMs": {
+    "P50": 645.109,
+    "P95": 752.865,
+    "Max": 758.344,
+    "Mean": 662.5934750000004
+   },
+   "stampsLost": 0,
+   "build": "combined: RRC branch (#2553) + shared clone (#2513)",
+   "prewarm": true,
+   "busyRequeues": 0
+  }
+ ],
+ "e2e_base": [
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 168.541,
+   "unheldMs": 242.641,
+   "devMergedMs": 567.023,
+   "allEnvsMs": 1607.528,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 160.011275,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 2,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 11,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 148.809,
+   "unheldMs": 216.251,
+   "devMergedMs": 464.995,
+   "allEnvsMs": 1362.934,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 145.70533899999998,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 11,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 149.41,
+   "unheldMs": 217.783,
+   "devMergedMs": 484.886,
+   "allEnvsMs": 1297.761,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 141.57040199999997,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 12,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 156.815,
+   "unheldMs": 243.447,
+   "devMergedMs": 519.705,
+   "allEnvsMs": 1482.628,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 155.292793,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 11,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 149.864,
+   "unheldMs": 202.532,
+   "devMergedMs": 439.274,
+   "allEnvsMs": 1142.726,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 133.44627899999995,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 11,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 185.278,
+   "unheldMs": 268.475,
+   "devMergedMs": 541.61,
+   "allEnvsMs": 1616.423,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 170.692592,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "clone": 1,
+    "fetch": 7,
+    "fetch-notes": 12,
+    "ls-remote": 22,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 97.978,
+   "devMergedMs": 418.108,
+   "allEnvsMs": 1455.771,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 6,
+    "fetch-notes": 10,
+    "ls-remote": 21,
+    "push-notes": 3
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 78.98,
+   "devMergedMs": 364.032,
+   "allEnvsMs": 1210.576,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 6,
+    "fetch-notes": 10,
+    "ls-remote": 21,
+    "push-notes": 3
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 91.433,
+   "devMergedMs": 351.182,
+   "allEnvsMs": 1189.242,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 6,
+    "fetch-notes": 9,
+    "ls-remote": 21,
+    "push-notes": 3
+   }
+  }
+ ],
+ "e2e_combo": [
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 123.014,
+   "unheldMs": 193.366,
+   "devMergedMs": 455.616,
+   "allEnvsMs": 1250.149,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 116.302053,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 124.295,
+   "unheldMs": 198.415,
+   "devMergedMs": 430.519,
+   "allEnvsMs": 1258.052,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 119.081326,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 129.537,
+   "unheldMs": 205.108,
+   "devMergedMs": 466.529,
+   "allEnvsMs": 1434.328,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 121.98799100000002,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 241.487,
+   "unheldMs": 320.829,
+   "devMergedMs": 626.529,
+   "allEnvsMs": 1488.488,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 228.27878900000005,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 147.645,
+   "unheldMs": 258.795,
+   "devMergedMs": 588.804,
+   "allEnvsMs": 1486.288,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 134.04924699999998,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "rrc",
+   "rrcGoneMs": 127.901,
+   "unheldMs": 181.816,
+   "devMergedMs": 450.318,
+   "allEnvsMs": 1283.205,
+   "timedOut": false,
+   "rrcReconciles": 2,
+   "rrcReconcileMsTotal": 117.83110000000008,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 4,
+    "fetch-notes": 5,
+    "ls-remote": 23,
+    "push-notes": 4
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 119.663,
+   "devMergedMs": 421.166,
+   "allEnvsMs": 1232.639,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 3,
+    "fetch-notes": 4,
+    "ls-remote": 22,
+    "push-notes": 3
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 106.104,
+   "devMergedMs": 385.02,
+   "allEnvsMs": 1277.728,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 3,
+    "fetch-notes": 4,
+    "ls-remote": 22,
+    "push-notes": 3
+   }
+  },
+  {
+   "mode": "hand+wake",
+   "unheldMs": 99.213,
+   "devMergedMs": 501.975,
+   "allEnvsMs": 1479.329,
+   "timedOut": false,
+   "rrcReconciles": 0,
+   "rrcReconcileMsTotal": 0,
+   "rrcReconcileErrors": 0,
+   "ctpReconcilesUntilDevMerged": 3,
+   "gitOpsByOperation": {
+    "fetch": 3,
+    "fetch-notes": 4,
+    "ls-remote": 22,
+    "push-notes": 3
+   }
+  }
+ ]
+}

@@ -1,0 +1,3932 @@
+diff --git a/docs/monitoring/metrics.md b/docs/monitoring/metrics.md
+index 0d824cd..f96f479 100644
+--- a/docs/monitoring/metrics.md
++++ b/docs/monitoring/metrics.md
+@@ -31,7 +31,7 @@ Changing the setting resets the metrics whose labels change.
+ 
+ ## git_operations_total
+ 
+-A counter of git clone operations.
++A counter of git operations.
+ 
+ Labels:
+ 
+@@ -40,12 +40,12 @@ Labels:
+ * `scm_provider`: The name of the referenced SCM provider resource (`spec.scmProviderRef.name`).
+ * `scm_provider_namespace`: Namespace of that SCM provider. Empty when `scm_provider_kind` is `ClusterScmProvider`. A namespaced provider is in the same namespace as the GitRepository.
+ * `scm_provider_kind`: The kind of that reference: `ScmProvider` (namespaced) or `ClusterScmProvider` (cluster-scoped).
+-* `operation`: The type of git operation (clone, fetch, pull, push, ls-remote).
++* `operation`: The type of git operation: `clone` (creating the local copy of a repository, once per repository and SCM provider; it uses no network), `fetch`, `fetch-notes`, `push` (a branch push: conflict resolution or a restore), `push-notes`, or `ls-remote`.
+ * `result`: Whether the operation succeeded (success, failure).
+ 
+ ## git_operations_duration_seconds
+ 
+-A histogram of the duration of git clone operations.
++A histogram of the duration of git operations.
+ 
+ Labels:
+ 
+@@ -54,9 +54,41 @@ Labels:
+ * `scm_provider`: The name of the referenced SCM provider resource (`spec.scmProviderRef.name`).
+ * `scm_provider_namespace`: Namespace of that SCM provider. Empty when `scm_provider_kind` is `ClusterScmProvider`. A namespaced provider is in the same namespace as the GitRepository.
+ * `scm_provider_kind`: The kind of that reference: `ScmProvider` or `ClusterScmProvider`.
+-* `operation`: The type of git operation (clone, fetch, pull, push, ls-remote).
++* `operation`: The type of git operation: `clone` (creating the local copy of a repository, once per repository and SCM provider; it uses no network), `fetch`, `fetch-notes`, `push` (a branch push: conflict resolution or a restore), `push-notes`, or `ls-remote`.
+ * `result`: Whether the operation succeeded (success, failure).
+ 
++## git_subprocesses_total
++
++A counter of the git subprocesses the controller runs. One `git_operations_total` operation such as a fetch is one
++subprocess, but most git work (reading refs, objects and notes, updating local refs) runs local subprocesses that
++`git_operations_total` doesn't count. These metrics have no repository labels, so their series count doesn't grow with
++the number of GitRepositories.
++
++Labels:
++
++* `subcommand`: The git subcommand, for example `fetch`, `push`, `rev-parse`, `cat-file`, `update-ref` or `notes`.
++* `result`: Whether the subprocess succeeded (success, failure). A subprocess that exits non-zero or fails to start is
++  a failure. Some failures are expected, for example looking up a ref that doesn't exist.
++
++## git_subprocess_seconds_total
++
++A counter of the total wall-clock seconds git subprocesses ran, from start to exit. Divide its rate by the rate of
++`git_subprocesses_total` for the average duration of a subcommand.
++
++Labels:
++
++* `subcommand`: The git subcommand.
++
++## git_subprocess_cpu_seconds_total
++
++A counter of the total CPU seconds used by git subprocesses, including the helpers each one started and waited for (for
++example `git-remote-https` and `index-pack` under `git fetch`). Its rate is the number of CPU cores git is using.
++
++Labels:
++
++* `subcommand`: The git subcommand.
++* `mode`: `user` or `system` CPU time.
++
+ ## scm_calls_total
+ 
+ A counter of SCM API calls.
+diff --git a/internal/controller/changetransferpolicy_controller.go b/internal/controller/changetransferpolicy_controller.go
+index 1460194..256e8ba 100644
+--- a/internal/controller/changetransferpolicy_controller.go
++++ b/internal/controller/changetransferpolicy_controller.go
+@@ -42,6 +42,7 @@ import (
+ 	"k8s.io/apimachinery/pkg/fields"
+ 	"k8s.io/apimachinery/pkg/labels"
+ 	"k8s.io/apimachinery/pkg/types"
++	"k8s.io/apimachinery/pkg/util/wait"
+ 	acmetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
+ 	"k8s.io/client-go/tools/events"
+ 	"k8s.io/client-go/util/workqueue"
+@@ -130,6 +131,9 @@ func (r *ChangeTransferPolicyReconciler) Reconcile(ctx context.Context, req ctrl
+ 	// This function applies the resource status via Server-Side Apply at the end of the reconciliation. Don't write status manually.
+ 	var previousReady *metav1.Condition
+ 	defer utils.HandleReconciliationResult(ctx, startTime, &ctp, r.Client, r.Recorder, constants.ChangeTransferPolicyControllerFieldOwner, &result, &err, &previousReady)
++	// Runs before HandleReconciliationResult: a promotion-history note that must wait for another write to the
++	// repository is a short requeue, not a failed reconcile.
++	defer requeueWhileHistoryNoteBusy(ctx, &result, &err)
+ 
+ 	err = r.Get(ctx, req.NamespacedName, &ctp, &client.GetOptions{})
+ 	if err != nil {
+@@ -175,7 +179,7 @@ func (r *ChangeTransferPolicyReconciler) Reconcile(ctx context.Context, req ctrl
+ 	if err != nil {
+ 		return ctrl.Result{}, fmt.Errorf("failed to get GitRepository: %w", err)
+ 	}
+-	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, ctp.Namespace+"/"+ctp.Name)
++	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, git.ObjectIdentity("ChangeTransferPolicy", ctp.Namespace, ctp.Name))
+ 
+ 	// TODO: could probably short circuit the clone and use an ls-remote to compare the sha's of the current ctp status,
+ 	// this would help with slamming the git provider with clone requests on controller restarts.
+@@ -512,11 +516,11 @@ func (r *ChangeTransferPolicyReconciler) calculateStatus(ctx context.Context, ct
+ 	logger := log.FromContext(ctx)
+ 
+ 	// TODO: consider parallelizing parts of this function that are network-bound work. This requires the git library
+-	// to be made concurrency-safe for a single identity first; today its EnvironmentOperations methods share one
+-	// on-disk clone and must be called sequentially (see the internal/git package documentation).
++	// to be made concurrency-safe for a single identity first; today calls for one identity share its refs in the
++	// repository's clone and must be made sequentially (see the internal/git package documentation).
+ 
+ 	// GetBranchSha skips the network fetch for a branch when the remote snapshot taken at the start of
+-	// the reconcile shows this identity's clone already has the remote tip. In the common steady state
++	// the reconcile shows this identity's tracking ref already has the remote tip. In the common steady state
+ 	// (nothing changed since the last reconcile) this avoids paying for a fetch on either branch. A
+ 	// branch missing from the remote (for example not created yet) falls back to a real fetch, which
+ 	// reports the error.
+@@ -977,7 +981,10 @@ func (r *ChangeTransferPolicyReconciler) handlePRFinalizerRemoval(ctx context.Co
+ 	// around. A failure here keeps the finalizer so the next reconcile retries; SetHistoryNote's overwrite
+ 	// semantics make the retry idempotent.
+ 	if err := r.ensurePromotionHistoryNote(ctx, ctp, gitOperations, &livePR); err != nil {
+-		r.Recorder.Eventf(ctp, nil, "Warning", constants.PromotionHistoryNoteFailedReason, "WritingPromotionHistoryNote", constants.PromotionHistoryNoteFailedMessage, livePR.Name, err)
++		// A note that waited too long behind other writes to the repository is not a failure: Reconcile requeues.
++		if !errors.Is(err, git.ErrHistoryNoteBusy) {
++			r.Recorder.Eventf(ctp, nil, "Warning", constants.PromotionHistoryNoteFailedReason, "WritingPromotionHistoryNote", constants.PromotionHistoryNoteFailedMessage, livePR.Name, err)
++		}
+ 		return fmt.Errorf("failed to write promotion history note for PullRequest %q: %w", livePR.Name, err)
+ 	}
+ 
+@@ -2547,3 +2554,26 @@ func metaTimeString(t *metav1.Time) string {
+ 	}
+ 	return t.String()
+ }
++
++// historyNoteBusyRequeue is the base delay before a reconcile whose history note could not be written in time
++// runs again. SetHistoryNote has already waited for the batches ahead of it, so this only spreads out the
++// retries. The delay is jittered up to twice this, so the reconciles that gave up do not all return at once.
++const historyNoteBusyRequeue = time.Second
++
++// requeueWhileHistoryNoteBusy turns a reconcile that stopped on git.ErrHistoryNoteBusy into a short requeue
++// instead of a failure. SetHistoryNote returns that error when the history-note batches of other objects on the
++// same repository kept its note waiting too long. The reconcile wrote nothing, and trying again is the expected
++// outcome, so it returns no error: the object does not go Ready=False, and the rate limiter's backoff does not
++// start.
++//
++// Defer it after utils.HandleReconciliationResult, so that it runs first and that function sees the
++// rewritten result.
++func requeueWhileHistoryNoteBusy(ctx context.Context, result *ctrl.Result, err *error) {
++	busy := *err
++	if busy == nil || !errors.Is(busy, git.ErrHistoryNoteBusy) {
++		return
++	}
++	log.FromContext(ctx).V(4).Info("Another history note write to the repository is in progress, requeuing", "reason", busy)
++	*result = ctrl.Result{RequeueAfter: wait.Jitter(historyNoteBusyRequeue, 1.0)}
++	*err = nil
++}
+diff --git a/internal/controller/changetransferpolicy_controller_test.go b/internal/controller/changetransferpolicy_controller_test.go
+index 1e4ba72..2b057e3 100644
+--- a/internal/controller/changetransferpolicy_controller_test.go
++++ b/internal/controller/changetransferpolicy_controller_test.go
+@@ -20,6 +20,7 @@ import (
+ 	"context"
+ 	_ "embed"
+ 	"encoding/json"
++	goerrors "errors"
+ 	"fmt"
+ 	"os"
+ 	"path"
+@@ -45,6 +46,7 @@ import (
+ 	"k8s.io/apimachinery/pkg/types"
+ 	"k8s.io/client-go/tools/events"
+ 	"k8s.io/utils/ptr"
++	ctrl "sigs.k8s.io/controller-runtime"
+ 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+ 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+ 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+@@ -4935,7 +4937,7 @@ var _ = Describe("handlePRFinalizerRemoval early promotion history note", func()
+ 		By("Confirming the controller's clone has not fetched the merge yet")
+ 		// The clone predates the external merge. The tracking ref is either absent or still the
+ 		// pre-merge tip; it only advances when FetchBranch runs.
+-		activeTip, err := runGitCmd(ctx, gitOps.ClonePath(), "rev-parse", "--verify", "--quiet", "origin/"+activeBranch)
++		activeTip, err := runGitCmd(ctx, gitOps.ClonePath(), "rev-parse", "--verify", "--quiet", gitOps.TrackingRef(activeBranch))
+ 		if err == nil {
+ 			Expect(strings.TrimSpace(activeTip)).NotTo(Equal(squashSha))
+ 		}
+@@ -4947,7 +4949,7 @@ var _ = Describe("handlePRFinalizerRemoval early promotion history note", func()
+ 		Expect(err).NotTo(HaveOccurred())
+ 
+ 		By("Verifying the active branch was fetched so the merge commit could be read")
+-		Expect(mustRunGit(gitOps.ClonePath(), "rev-parse", "origin/"+activeBranch)).To(Equal(squashSha))
++		Expect(mustRunGit(gitOps.ClonePath(), "rev-parse", gitOps.TrackingRef(activeBranch))).To(Equal(squashSha))
+ 
+ 		By("Verifying the note is on the remote with the PR's trailers")
+ 		note, err := fetchPromotionHistoryNote(ctx, workDir, squashSha)
+@@ -5111,7 +5113,7 @@ var _ = Describe("createOrUpdatePullRequest with a merged or terminating PullReq
+ 		Expect(k8sClient.Delete(ctx, scmProvider)).To(Succeed())
+ 		Expect(k8sClient.Delete(ctx, scmSecret)).To(Succeed())
+ 		if gitOps != nil {
+-			_ = gitOps.RemoveClone()
++			_ = gitOps.ReleaseRefs(ctx)
+ 		}
+ 		_ = os.RemoveAll(gitPath)
+ 	})
+@@ -5428,7 +5430,7 @@ var _ = Describe("skipPullRequestAfterRevert", func() {
+ 
+ 		AfterEach(func() {
+ 			if gitOps != nil {
+-				_ = gitOps.RemoveClone()
++				_ = gitOps.ReleaseRefs(ctx)
+ 			}
+ 			_ = os.RemoveAll(bareDir)
+ 			_ = os.RemoveAll(workDir)
+@@ -5629,7 +5631,7 @@ var _ = Describe("restore decisions under later commits that leave activePath al
+ 	})
+ 
+ 	AfterEach(func() {
+-		_ = gitOps.RemoveClone()
++		_ = gitOps.ReleaseRefs(context.Background())
+ 		_ = os.RemoveAll(bareDir)
+ 		_ = os.RemoveAll(workDir)
+ 	})
+@@ -5874,3 +5876,30 @@ var _ = Describe("setPullRequestState with a terminating PullRequest", func() {
+ 		Entry("still open on the SCM", promoterv1alpha1.PullRequestOpen, "", false),
+ 	)
+ })
++
++var _ = Describe("requeueWhileHistoryNoteBusy", func() {
++	It("turns a busy history note write into a short requeue with no error", func() {
++		result := ctrl.Result{}
++		err := fmt.Errorf("failed to handle PR finalizer removal: %w", fmt.Errorf("write note: %w", git.ErrHistoryNoteBusy))
++
++		requeueWhileHistoryNoteBusy(context.Background(), &result, &err)
++
++		Expect(err).NotTo(HaveOccurred())
++		Expect(result.RequeueAfter).To(BeNumerically(">=", historyNoteBusyRequeue))
++		Expect(result.RequeueAfter).To(BeNumerically("<=", 2*historyNoteBusyRequeue))
++	})
++
++	It("leaves other errors and successful results alone", func() {
++		other := goerrors.New("push rejected")
++		result := ctrl.Result{RequeueAfter: time.Minute}
++		err := other
++		requeueWhileHistoryNoteBusy(context.Background(), &result, &err)
++		Expect(err).To(BeIdenticalTo(other))
++		Expect(result).To(Equal(ctrl.Result{RequeueAfter: time.Minute}))
++
++		err = nil
++		requeueWhileHistoryNoteBusy(context.Background(), &result, &err)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(result).To(Equal(ctrl.Result{RequeueAfter: time.Minute}))
++	})
++})
+diff --git a/internal/controller/changetransferpolicyhistory_controller.go b/internal/controller/changetransferpolicyhistory_controller.go
+index 7ab3bea..85e7c14 100644
+--- a/internal/controller/changetransferpolicyhistory_controller.go
++++ b/internal/controller/changetransferpolicyhistory_controller.go
+@@ -186,8 +186,9 @@ func (r *ChangeTransferPolicyHistoryReconciler) Reconcile(ctx context.Context, r
+ 	}
+ 	// Use this ChangeTransferPolicyHistory's own git identity. The git package is not concurrency-safe
+ 	// within a single identity, and the ChangeTransferPolicy controller reconciles the same repo under
+-	// its own identity concurrently; per-identity clones are independent and safe.
+-	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, ctph.Namespace+"/"+ctph.Name)
++	// its own identity concurrently; identities have separate refs in the shared clone and are
++	// independent.
++	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, git.ObjectIdentity("ChangeTransferPolicyHistory", ctph.Namespace, ctph.Name))
+ 
+ 	err = gitOperations.CloneRepo(ctx)
+ 	if err != nil {
+@@ -396,7 +397,7 @@ func calculateHistory(ctx context.Context, activeBranch, activePath string, gitO
+ 		return nil, fmt.Errorf("failed to fetch git notes: %w", err)
+ 	}
+ 
+-	shaListActive, err := gitOperations.GetRevListFirstParent(ctx, git.TrackingRef(activeBranch), promoterv1alpha1.MaxPromotionHistory)
++	shaListActive, err := gitOperations.GetRevListFirstParent(ctx, gitOperations.TrackingRef(activeBranch), promoterv1alpha1.MaxPromotionHistory)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to get rev-list commit history for active branch %q: %w", activeBranch, err)
+ 	}
+diff --git a/internal/controller/releaserestoredcommit_controller.go b/internal/controller/releaserestoredcommit_controller.go
+index 11abe29..1cfb923 100644
+--- a/internal/controller/releaserestoredcommit_controller.go
++++ b/internal/controller/releaserestoredcommit_controller.go
+@@ -64,6 +64,9 @@ func (r *ReleaseRestoredCommitReconciler) Reconcile(ctx context.Context, req ctr
+ 	// This function applies the resource status via Server-Side Apply at the end of the reconciliation. Don't write status manually.
+ 	var previousReady *metav1.Condition
+ 	defer utils.HandleReconciliationResult(ctx, startTime, &rrc, r.Client, r.Recorder, constants.ReleaseRestoredCommitControllerFieldOwner, &result, &err, &previousReady)
++	// Runs before HandleReconciliationResult: a stamp that must wait for another note write to the
++	// repository is a short requeue, not a failed reconcile.
++	defer requeueWhileHistoryNoteBusy(ctx, &result, &err)
+ 
+ 	err = r.Get(ctx, req.NamespacedName, &rrc)
+ 	if err != nil {
+@@ -110,13 +113,10 @@ func (r *ReleaseRestoredCommitReconciler) release(ctx context.Context, rrc *prom
+ 	if err != nil {
+ 		return fmt.Errorf("failed to create git auth provider for ScmProvider %q: %w", scmProvider.GetName(), err)
+ 	}
+-	// A clone of its own, removed when this reconcile ends: the release runs once.
+-	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, rrc.Namespace+"/"+rrc.Name+"-release")
+-	defer func() {
+-		if rmErr := gitOperations.RemoveClone(); rmErr != nil {
+-			logger.Error(rmErr, "failed to remove ReleaseRestoredCommit clone")
+-		}
+-	}()
++	// Its own identity in the repository's shared clone; its refs are released when this reconcile
++	// ends, and the objects it fetched stay for the others.
++	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, git.ObjectIdentity("ReleaseRestoredCommit", rrc.Namespace, rrc.Name))
++	defer releaseGitRefs(ctx, gitOperations, "failed to release ReleaseRestoredCommit git refs")
+ 	if err := gitOperations.CloneRepo(ctx); err != nil {
+ 		return fmt.Errorf("failed to clone repo %q: %w", ctp.Spec.RepositoryReference.Name, err)
+ 	}
+diff --git a/internal/controller/restoreactivecommit_controller.go b/internal/controller/restoreactivecommit_controller.go
+index 225e305..5f6f636 100644
+--- a/internal/controller/restoreactivecommit_controller.go
++++ b/internal/controller/restoreactivecommit_controller.go
+@@ -93,6 +93,9 @@ func (r *RestoreActiveCommitReconciler) Reconcile(ctx context.Context, req ctrl.
+ 	// This function applies the resource status via Server-Side Apply at the end of the reconciliation. Don't write status manually.
+ 	var previousReady *metav1.Condition
+ 	defer utils.HandleReconciliationResult(ctx, startTime, &rc, r.Client, r.Recorder, constants.RestoreActiveCommitControllerFieldOwner, &result, &err, &previousReady)
++	// Runs before HandleReconciliationResult: a restore or unblock note that must wait for another write to the
++	// repository is a short requeue, not a failed reconcile. Both write the note before anything else moves.
++	defer requeueWhileHistoryNoteBusy(ctx, &result, &err)
+ 
+ 	err = r.Get(ctx, req.NamespacedName, &rc)
+ 	if err != nil {
+@@ -147,8 +150,6 @@ func (r *RestoreActiveCommitReconciler) Reconcile(ctx context.Context, req ctrl.
+ // the object after the status apply at the end of this reconcile has stored the result. A status write
+ // does not change the generation, so without the requeue nothing would wake this object again.
+ func (r *RestoreActiveCommitReconciler) restore(ctx context.Context, rc *promoterv1alpha1.RestoreActiveCommit, ctp *promoterv1alpha1.ChangeTransferPolicy) (ctrl.Result, error) {
+-	logger := log.FromContext(ctx)
+-
+ 	scmProvider, secret, gitRepo, err := utils.GetScmProviderSecretAndGitRepositoryFromRepositoryReference(ctx, r.Client, r.SettingsMgr, ctp.Spec.RepositoryReference, ctp)
+ 	if err != nil {
+ 		return ctrl.Result{}, fmt.Errorf("failed to get ScmProvider and secret for repo %q: %w", ctp.Spec.RepositoryReference.Name, err)
+@@ -157,16 +158,11 @@ func (r *RestoreActiveCommitReconciler) restore(ctx context.Context, rc *promote
+ 	if err != nil {
+ 		return ctrl.Result{}, fmt.Errorf("failed to create git auth provider for ScmProvider %q: %w", scmProvider.GetName(), err)
+ 	}
+-	// Distinct from the ChangeTransferPolicy controller's identity (namespace/name). The suffix keeps
+-	// the restore clone independent of the policy's long-lived clone of the same repo. The restore
+-	// runs once, so the clone is removed when this reconcile ends rather than kept for the life of
+-	// the process.
+-	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, rc.Namespace+"/"+rc.Name+"-revert")
+-	defer func() {
+-		if rmErr := gitOperations.RemoveClone(); rmErr != nil {
+-			logger.Error(rmErr, "failed to remove RestoreActiveCommit clone")
+-		}
+-	}()
++	// Its own identity, so its refs in the repository's shared clone are independent of the
++	// ChangeTransferPolicy's. The restore runs once, so the refs are released when this reconcile
++	// ends rather than kept for the life of the process. The objects it fetched stay for the others.
++	gitOperations := git.NewEnvironmentOperations(gitRepo, gitAuthProvider, git.ObjectIdentity("RestoreActiveCommit", rc.Namespace, rc.Name))
++	defer releaseGitRefs(ctx, gitOperations, "failed to release RestoreActiveCommit git refs")
+ 	if err := gitOperations.CloneRepo(ctx); err != nil {
+ 		return ctrl.Result{}, fmt.Errorf("failed to clone repo %q: %w", ctp.Spec.RepositoryReference.Name, err)
+ 	}
+@@ -382,3 +378,18 @@ func (r *RestoreActiveCommitReconciler) terminatingRestoreActiveCommitsForPolicy
+ 	}
+ 	return requests
+ }
++
++// releaseGitRefsTimeout bounds ReleaseRefs when it runs after a reconcile, whose own context may
++// already be done.
++const releaseGitRefsTimeout = 30 * time.Second
++
++// releaseGitRefs deletes a short-lived identity's refs from the shared clone and logs a failure. It
++// runs even when the reconcile's context was canceled, so a failed or timed-out reconcile does not
++// leave its refs behind.
++func releaseGitRefs(ctx context.Context, gitOperations *git.EnvironmentOperations, msg string) {
++	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseGitRefsTimeout)
++	defer cancel()
++	if err := gitOperations.ReleaseRefs(releaseCtx); err != nil {
++		log.FromContext(ctx).Error(err, msg)
++	}
++}
+diff --git a/internal/controller/restoreactivecommit_controller_test.go b/internal/controller/restoreactivecommit_controller_test.go
+index a66612a..f54cc57 100644
+--- a/internal/controller/restoreactivecommit_controller_test.go
++++ b/internal/controller/restoreactivecommit_controller_test.go
+@@ -1445,7 +1445,7 @@ var _ = Describe("Restore state on a shared active branch", func() {
+ 
+ 	AfterEach(func() {
+ 		if gitOps != nil {
+-			_ = gitOps.RemoveClone()
++			_ = gitOps.ReleaseRefs(context.Background())
+ 		}
+ 		_ = os.RemoveAll(bareDir)
+ 		_ = os.RemoveAll(workDir)
+diff --git a/internal/git/catfile.go b/internal/git/catfile.go
+index 9812385..e5dff1e 100644
+--- a/internal/git/catfile.go
++++ b/internal/git/catfile.go
+@@ -81,8 +81,8 @@ func (g *EnvironmentOperations) LoadCommitAndMetadataBlobs(ctx context.Context,
+ 	return nil
+ }
+ 
+-// LoadHistoryNotes prefetches the promotion-history notes (PromoterHistoryNotesRef) of the given
+-// commits into this instance's per-reconcile cache with a single git log, so later GetHistoryNote
++// LoadHistoryNotes prefetches the promotion-history notes (this identity's copy of
++// PromoterHistoryNotesRef) of the given commits into this instance's per-reconcile cache with a single git log, so later GetHistoryNote
+ // calls are served from memory instead of spawning git notes show once per commit. Requires FetchNotes
+ // to have run and the commits to be present in the clone.
+ //
+@@ -114,7 +114,7 @@ func (g *EnvironmentOperations) LoadHistoryNotes(ctx context.Context, shas ...st
+ 	// --no-notes drops any notes refs configured for display so only the history ref is printed.
+ 	stdin := strings.NewReader(strings.Join(revisions, "\n") + "\n")
+ 	stdout, _, err := runCmdWithEnvAndStdin(ctx, g.gap, gitPath, nil, stdin,
+-		"log", "--no-walk=unsorted", "--stdin", "-z", "--no-notes", "--notes="+PromoterHistoryNotesRef, "--pretty=format:%H%x00%N")
++		"log", "--no-walk=unsorted", "--stdin", "-z", "--no-notes", "--notes="+g.localNotesRef(PromoterHistoryNotesRef), "--pretty=format:%H%x00%N")
+ 	if err != nil {
+ 		log.FromContext(ctx).V(4).Info("failed to prefetch history notes, falling back to individual lookups", "error", err)
+ 		return nil
+diff --git a/internal/git/catfile_test.go b/internal/git/catfile_test.go
+index e9beef9..132bcb8 100644
+--- a/internal/git/catfile_test.go
++++ b/internal/git/catfile_test.go
+@@ -462,6 +462,12 @@ func BenchmarkCatFileIndividualReads(b *testing.B) {
+ 				b.Fatal(err)
+ 			}
+ 		}
++		// Identities share the clone, so remove it to keep every iteration a cold read.
++		b.StopTimer()
++		if err := g.RemoveClone(); err != nil {
++			b.Fatal(err)
++		}
++		b.StartTimer()
+ 	}
+ }
+ 
+diff --git a/internal/git/concurrency_test.go b/internal/git/concurrency_test.go
+index 5722c09..bde7643 100644
+--- a/internal/git/concurrency_test.go
++++ b/internal/git/concurrency_test.go
+@@ -2,11 +2,15 @@ package git_test
+ 
+ import (
+ 	"context"
++	"crypto/sha256"
++	"encoding/hex"
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
++	"strconv"
+ 	"strings"
+ 	"sync"
++	"time"
+ 
+ 	. "github.com/onsi/ginkgo/v2"
+ 	. "github.com/onsi/gomega"
+@@ -15,12 +19,12 @@ import (
+ 	"github.com/argoproj-labs/gitops-promoter/internal/git"
+ )
+ 
+-// These specs guard against the most common races described in gitops-promoter#1495. Each goroutine
+-// models a distinct ChangeTransferPolicy (its own namespace/name identity) that targets the same
+-// repo + activeBranch. Because the clone key includes CTP identity, each gets its own on-disk clone,
+-// so concurrent reconciles cannot interleave git operations on a shared working copy. The specs
+-// assert the SAFE invariants this guarantees (a healthy repo, consistent reads); they would fail if
+-// the per-CTP clone key regressed (e.g. if identity were dropped from gitpaths.Key).
++// These specs guard against the races described in gitops-promoter#1495. Each goroutine models a
++// distinct owner (its own identity) that targets the same repo + activeBranch. Every identity shares
++// the repository's one on-disk clone but has its own refs in it, so concurrent reconciles never move
++// each other's refs. The specs assert the invariants this guarantees: one healthy repository, refs
++// only in the identities' own namespaces, and consistent reads. They would fail if an identity wrote
++// a shared ref (for example refs/remotes/origin/*, a public notes ref, FETCH_HEAD or a tag).
+ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 	var (
+ 		s   *sharedRepo
+@@ -32,20 +36,39 @@ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 		ctx = context.Background()
+ 	})
+ 
+-	// Heavy corruption case: multiple CTPs reconciling against the same repo + activeBranch. Each CTP
+-	// has its own proposed branch (so pushes target different remote refs and there is no remote-push
+-	// contention) and, thanks to the per-CTP clone key, its own on-disk clone. The concurrent
+-	// merge and push operations are therefore isolated and every clone stays healthy. If the clones
+-	// were shared, these would interleave on one repository and produce ref or object damage.
+-	It("keeps each CTP's clone healthy under concurrent merges", func() {
++	It("creates one clone for identities that clone the same repository at once", func() {
++		const identities = 8
++		envs := make([]*git.EnvironmentOperations, identities)
++		for i := range envs {
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/tenant-%d/ctp", i))
++		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
++
++		// Comparing paths alone would pass if every identity made a clone and the last one replaced the
++		// registry entry, so count the git init commands as well.
++		initsBefore := git.Stats()["init"].Count
++		errs := runConcurrently(identities, func(i int) error { return envs[i].CloneRepo(ctx) })
++		for i, err := range errs {
++			Expect(err).NotTo(HaveOccurred(), "identity %d clone", i)
++		}
++		Expect(git.Stats()["init"].Count-initsBefore).To(BeEquivalentTo(1), "clones initialized")
++		for i, env := range envs {
++			Expect(env.ClonePath()).To(Equal(envs[0].ClonePath()), "identity %d", i)
++		}
++		Expect(envs[0].ClonePath()).NotTo(BeEmpty())
++	})
++
++	// Heavy case: multiple CTPs reconciling against the same repo + activeBranch, each with its own
++	// proposed branch (so pushes target different remote refs and there is no remote-push contention).
++	// The concurrent fetches, merges and pushes all run in the one shared clone.
++	It("keeps the shared clone healthy under concurrent merges, with refs only in each identity's namespace", func() {
+ 		const (
+ 			goroutines = 8
+ 			iterations = 3
+ 		)
+ 
+ 		// Each goroutine is a distinct CTP: its own identity and its own proposed branch. Create the
+-		// branches, then pre-clone sequentially so the concurrent phase exercises only merge races,
+-		// not clone or remote-push races.
++		// branches, then clone once so the concurrent phase exercises only merge races.
+ 		proposedBranches := make([]string, goroutines)
+ 		for i := range proposedBranches {
+ 			branch := fmt.Sprintf("proposed-%d", i)
+@@ -54,14 +77,18 @@ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 		}
+ 		envs := make([]*git.EnvironmentOperations, goroutines)
+ 		for i := range envs {
+-			envs[i] = s.newEnv(fmt.Sprintf("tenant-%d/ctp", i))
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/tenant-%d/ctp", i))
+ 			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
+ 		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
+ 
+ 		errs := runConcurrently(goroutines, func(i int) error {
+ 			env := envs[i]
+ 			proposed := proposedBranches[i]
+ 			for range iterations {
++				if err := env.FetchNotes(ctx); err != nil {
++					return fmt.Errorf("fetch notes: %w", err)
++				}
+ 				if _, err := env.GetBranchSha(ctx, proposed, ""); err != nil {
+ 					return fmt.Errorf("get proposed shas: %w", err)
+ 				}
+@@ -78,18 +105,31 @@ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 			Expect(err).NotTo(HaveOccurred(), "goroutine %d reconcile", i)
+ 		}
+ 
++		path := envs[0].ClonePath()
++		Expect(path).NotTo(BeEmpty())
++		for i, env := range envs {
++			Expect(env.ClonePath()).To(Equal(path), "CTP %d uses another clone", i)
++		}
++		assertHealthy(path)
++
++		By("Finding only the identities' own refs, and no FETCH_HEAD")
++		Expect(filepath.Join(path, "FETCH_HEAD")).NotTo(BeAnExistingFile())
++		allowed := map[string]bool{}
+ 		for i, env := range envs {
+-			path := env.ClonePath()
+-			Expect(path).NotTo(BeEmpty(), "CTP %d has no registered clone", i)
+-			assertHealthy(path)
++			allowed[env.TrackingRef(proposedBranches[i])] = true
++			allowed[env.TrackingRef(s.active)] = true
++			allowed[env.LocalNotesRef(git.HydratorNotesRef)] = true
++		}
++		for _, ref := range strings.Fields(mustGit(path, "for-each-ref", "--format=%(refname)")) {
++			Expect(allowed).To(HaveKey(ref), "unexpected ref in the shared clone")
+ 		}
+ 	})
+ 
+ 	// Mixed-version read case: resolving the branch tip and reading hydrator.metadata for that tip
+-	// are separate git steps. If distinct CTPs shared a clone, another goroutine's fetch could move
+-	// origin/<branch> between those steps, returning a tip and dry SHA from different commits.
+-	// Because each CTP identity fetches into its own clone, every snapshot is self-consistent even
+-	// as the remote advances.
++	// are separate git steps. If identities shared a tracking ref, another goroutine's fetch could
++	// move it between those steps, returning a tip and dry SHA from different commits. Each identity
++	// fetches into its own tracking ref, so every snapshot is self-consistent even as the remote
++	// advances and other identities fetch into the same clone.
+ 	//
+ 	// Each commit publishes hydrator.metadata drySha "dry-proposed-<n>" alongside its tip SHA,
+ 	// recorded in publishedPairs. The safe invariant: any (Hydrated, Dry) a reader observes must be
+@@ -101,13 +141,12 @@ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 			writes     = 12
+ 		)
+ 
+-		// Each reader is a distinct CTP identity. Pre-clone sequentially so the concurrent phase
+-		// exercises only fetch races, not clone races.
+ 		envs := make([]*git.EnvironmentOperations, readers)
+ 		for i := range envs {
+-			envs[i] = s.newEnv(fmt.Sprintf("tenant-%d/ctp", i))
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/tenant-%d/ctp", i))
+ 			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
+ 		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
+ 
+ 		var (
+ 			mu             sync.Mutex
+@@ -182,18 +221,721 @@ var _ = Describe("Concurrency (gitops-promoter#1495)", func() {
+ 			Expect(err).NotTo(HaveOccurred(), "reader %d", i)
+ 		}
+ 		Expect(violations).To(BeEmpty())
++		assertHealthy(envs[0].ClonePath())
++	})
++})
+ 
+-		for i, env := range envs {
+-			path := env.ClonePath()
+-			Expect(path).NotTo(BeEmpty(), "CTP %d has no registered clone", i)
+-			assertHealthy(path)
++var _ = Describe("Shared clone isolation", func() {
++	var (
++		s   *sharedRepo
++		ctx context.Context
++	)
++
++	BeforeEach(func() {
++		s = buildConflictRepo()
++		ctx = context.Background()
++	})
++
++	It("does not move another identity's tracking ref, and reuses the objects it fetched", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		Expect(a.ClonePath()).To(Equal(b.ClonePath()))
++
++		first, err := a.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		second, err := s.advanceProposed(1)
++		Expect(err).NotTo(HaveOccurred())
++
++		got, err := b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(got).To(Equal(second))
++		Expect(strings.TrimSpace(mustGit(a.ClonePath(), "rev-parse", a.TrackingRef(s.proposed)))).To(Equal(first),
++			"b's fetch moved a's tracking ref")
++
++		By("a fetching the tip b already has finds every object present")
++		got, err = a.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(got).To(Equal(second))
++	})
++
++	It("moves its tracking ref without fetching when another identity has fetched the remote tip", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		_, err := b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		second, err := s.advanceProposed(1)
++		Expect(err).NotTo(HaveOccurred())
++
++		By("a fetching a tip no ref in the clone points at")
++		Expect(a.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		before := git.Stats()["fetch"].Count
++		got, err := a.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(got).To(Equal(second))
++		Expect(git.Stats()["fetch"].Count).To(Equal(before + 1))
++
++		By("b reusing it without a fetch")
++		Expect(b.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		before = git.Stats()["fetch"].Count
++		got, err = b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(got).To(Equal(second))
++		Expect(git.Stats()["fetch"].Count).To(Equal(before))
++		Expect(strings.TrimSpace(mustGit(b.ClonePath(), "rev-parse", b.TrackingRef(s.proposed)))).To(Equal(second))
++
++		By("the same for the history notes another identity has fetched")
++		mustGit(s.workDir, "notes", "--ref="+git.PromoterHistoryNotesRef, "add", "-f", "-m", `{"Remote":["x"]}`, second)
++		mustGit(s.workDir, "push", "-f", "origin", git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
++		Expect(a.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		Expect(a.FetchNotes(ctx)).To(Succeed())
++		Expect(b.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		before = git.Stats()["fetch"].Count
++		Expect(b.FetchNotes(ctx)).To(Succeed())
++		Expect(git.Stats()["fetch"].Count).To(Equal(before))
++		note, err := b.GetHistoryNote(ctx, second)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Remote": {"x"}}))
++		assertHealthy(b.ClonePath())
++	})
++
++	It("keeps a note one identity added locally when another identity fetches notes", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++
++		baseSha := strings.TrimSpace(mustGit(s.workDir, "rev-parse", s.base))
++		_, err := a.GetBranchSha(ctx, s.base, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(a.FetchNotes(ctx)).To(Succeed())
++
++		By("a adding a history note it has not pushed")
++		path := a.ClonePath()
++		mustGit(path, "notes", "--ref="+a.LocalNotesRef(git.PromoterHistoryNotesRef), "add", "-m", `{"Local":["a"]}`, baseSha)
++
++		By("the remote's history notes moving, and b fetching them")
++		mustGit(s.workDir, "notes", "--ref="+git.PromoterHistoryNotesRef, "add", "-f", "-m", `{"Remote":["x"]}`, baseSha)
++		mustGit(s.workDir, "push", "-f", "origin", git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
++		Expect(b.FetchNotes(ctx)).To(Succeed())
++
++		aNote, err := a.GetHistoryNote(ctx, baseSha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(aNote).To(Equal(map[string][]string{"Local": {"a"}}))
++		bNote, err := b.GetHistoryNote(ctx, baseSha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(bNote).To(Equal(map[string][]string{"Remote": {"x"}}))
++	})
++
++	It("uses separate clones for the same URL through different SCM providers", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		otherRepo := s.repo.DeepCopy()
++		otherRepo.Namespace = "tenant-b"
++		otherRepo.Spec.ScmProviderRef.Name = "other-provider"
++		b := git.NewEnvironmentOperations(otherRepo, s.gap, "ChangeTransferPolicy/tenant-b/a")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() {
++			Expect(a.RemoveClone()).To(Succeed())
++			Expect(b.RemoveClone()).To(Succeed())
++		})
++		Expect(a.ClonePath()).NotTo(Equal(b.ClonePath()))
++	})
++
++	It("works for an identity whose name ends in .lock", func() {
++		env := s.newEnv("ChangeTransferPolicy/default/weird.lock")
++		Expect(env.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(env.RemoveClone()).To(Succeed()) })
++
++		sha, err := env.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(env.FetchNotes(ctx)).To(Succeed())
++		Expect(env.SetHistoryNote(ctx, sha, map[string][]string{"Key": {"value"}})).To(Succeed())
++		note, err := env.GetHistoryNote(ctx, sha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Key": {"value"}}))
++	})
++
++	It("releases only the identity's own refs", func() {
++		a := s.newEnv("RestoreActiveCommit/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		for _, env := range []*git.EnvironmentOperations{a, b} {
++			_, err := env.GetBranchSha(ctx, s.active, "")
++			Expect(err).NotTo(HaveOccurred())
++			Expect(env.FetchNotes(ctx)).To(Succeed())
++		}
++		path := a.ClonePath()
++		// Packed refs need packed-refs.lock to delete, the lock a killed git most often leaves behind.
++		mustGit(path, "pack-refs", "--all")
++
++		Expect(a.ReleaseRefs(ctx)).To(Succeed())
++		refs := strings.Fields(mustGit(path, "for-each-ref", "--format=%(refname)"))
++		Expect(refs).To(ConsistOf(b.TrackingRef(s.active), b.LocalNotesRef(git.HydratorNotesRef)))
++		Expect(a.ReleaseRefs(ctx)).To(Succeed(), "releasing an identity with no refs is a no-op")
++
++		By("a deleted ref no longer resolves for a, and a fetch brings it back")
++		sha, err := a.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(sha).To(Equal(strings.TrimSpace(mustGit(s.workDir, "rev-parse", s.active))))
++	})
++
++	It("removes a stale packed-refs.lock that a killed git left behind and carries on", func() {
++		a := s.newEnv("RestoreActiveCommit/default/a")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		_, err := a.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++		path := a.ClonePath()
++		mustGit(path, "pack-refs", "--all")
++
++		lock := filepath.Join(path, "packed-refs.lock")
++		Expect(os.WriteFile(lock, nil, 0o644)).To(Succeed())
++		old := time.Now().Add(-2 * time.Minute)
++		Expect(os.Chtimes(lock, old, old)).To(Succeed())
++
++		Expect(a.ReleaseRefs(ctx)).To(Succeed())
++		Expect(lock).NotTo(BeAnExistingFile())
++		Expect(strings.TrimSpace(mustGit(path, "for-each-ref"))).To(BeEmpty())
++	})
++
++	// Automatic gc is what keeps packs and loose refs in check in a clone many identities write to. A gc that
++	// fails, here because git cannot write a bitmap for a partial clone, leaves gc.log behind, and git then
++	// skips automatic gc until the log expires.
++	It("lets gc repack the shared clone and pack every identity's refs", func() {
++		// Without this the source ignores the blob:none filter and sends every blob, and the clone is not
++		// the partial clone this spec is about.
++		mustGit(s.bareRepo, "config", "uploadpack.allowFilter", "true")
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		tips := make([]string, 0, 4)
++		for _, env := range []*git.EnvironmentOperations{a, b} {
++			for _, branch := range []string{s.active, s.proposed} {
++				sha, err := env.GetBranchSha(ctx, branch, "")
++				Expect(err).NotTo(HaveOccurred())
++				tips = append(tips, sha)
++			}
++		}
++		By("writing history notes on top of one written elsewhere, so the clone makes a commit whose parent it fetched")
++		mustGit(s.workDir, "notes", "--ref="+git.PromoterHistoryNotesRef, "add", "-m", "{}", s.base)
++		mustGit(s.workDir, "push", "origin", git.PromoterHistoryNotesRef+":"+git.PromoterHistoryNotesRef)
++		Expect(a.SetHistoryNote(ctx, tips[0], map[string][]string{"k": {"1"}})).To(Succeed())
++		Expect(b.SetHistoryNote(ctx, tips[1], map[string][]string{"k": {"2"}})).To(Succeed())
++		path := a.ClonePath()
++		blob := strings.TrimSpace(mustGit(s.workDir, "rev-parse", s.active+":apps/app-one/config.yaml"))
++		Expect(gitObjectPresent(path, blob)).To(BeFalse(), "the clone holds a branch blob, so it is not blob-less")
++
++		mustGit(path, "gc", "--quiet")
++		Expect(filepath.Join(path, "gc.log")).NotTo(BeAnExistingFile())
++		packs, err := filepath.Glob(filepath.Join(path, "objects", "pack", "*.pack"))
++		Expect(err).NotTo(HaveOccurred())
++		// A partial clone keeps what it fetched in a promisor pack, apart from the objects it made itself.
++		Expect(len(packs)).To(BeNumerically("<=", 2))
++		looseRefs, err := runGitCmd(path, "for-each-ref", "--format=%(refname)", "refs/")
++		Expect(err).NotTo(HaveOccurred())
++		for ref := range strings.SplitSeq(strings.TrimSpace(looseRefs), "\n") {
++			Expect(filepath.Join(path, filepath.FromSlash(ref))).NotTo(BeAnExistingFile(), "ref %s is still loose", ref)
++		}
++		assertHealthy(path)
++	})
++
++	It("fetches a tip once when identities read it at the same time", func() {
++		envs := make([]*git.EnvironmentOperations, 8)
++		for i := range envs {
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/default/same-%d", i))
++			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
++		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
++		for _, e := range envs {
++			_, err := e.GetBranchSha(ctx, s.proposed, "")
++			Expect(err).NotTo(HaveOccurred())
++		}
++		second, err := s.advanceProposed(1)
++		Expect(err).NotTo(HaveOccurred())
++		for _, e := range envs {
++			Expect(e.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		}
++
++		before := git.Stats()["fetch"].Count
++		start := make(chan struct{})
++		var wg sync.WaitGroup
++		got := make([]string, len(envs))
++		errs := make([]error, len(envs))
++		for i, e := range envs {
++			wg.Go(func() {
++				<-start
++				got[i], errs[i] = e.GetBranchSha(ctx, s.proposed, "")
++			})
++		}
++		close(start)
++		wg.Wait()
++		for i := range envs {
++			Expect(errs[i]).NotTo(HaveOccurred())
++			Expect(got[i]).To(Equal(second))
++			Expect(strings.TrimSpace(mustGit(envs[i].ClonePath(), "rev-parse", envs[i].TrackingRef(s.proposed)))).To(Equal(second))
++		}
++		Expect(git.Stats()["fetch"].Count).To(Equal(before+1), "identities reading the same tip fetched it more than once")
++		assertHealthy(envs[0].ClonePath())
++	})
++
++	It("fetches when the ref it would reuse has moved since", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		first, err := b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		second, err := s.advanceProposed(1)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(a.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		_, err = a.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++
++		By("a's tracking ref moving away from the tip, outside GetBranchSha")
++		mustGit(a.ClonePath(), "update-ref", a.TrackingRef(s.proposed), first)
++
++		Expect(b.SnapshotRemoteRefs(ctx, s.proposed)).To(Succeed())
++		before := git.Stats()["fetch"].Count
++		got, err := b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(got).To(Equal(second))
++		Expect(git.Stats()["fetch"].Count).To(Equal(before+1), "b reused a ref that no longer points at the tip")
++		Expect(strings.TrimSpace(mustGit(b.ClonePath(), "rev-parse", b.TrackingRef(s.proposed)))).To(Equal(second))
++		assertHealthy(b.ClonePath())
++	})
++})
++
++var _ = Describe("History note writes", func() {
++	var (
++		s   *sharedRepo
++		ctx context.Context
++	)
++
++	BeforeEach(func() {
++		s = buildConflictRepo()
++		ctx = context.Background()
++	})
++
++	// Every identity pushes the one remote history notes ref. Without batches, concurrent writers reject
++	// each other's pushes and use up their retries. With them, nothing is rejected, and each identity reads
++	// its own note afterwards without fetching.
++	It("lets identities write history notes at once without rejecting each other's pushes", func() {
++		const identities = 8
++		envs := make([]*git.EnvironmentOperations, identities)
++		shas := make([]string, identities)
++		for i := range envs {
++			branch := fmt.Sprintf("proposed-%d", i)
++			s.addProposedBranch(branch)
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/default/ctp-%d", i))
++			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
++			sha, err := envs[i].GetBranchSha(ctx, branch, "")
++			Expect(err).NotTo(HaveOccurred())
++			shas[i] = sha
++		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
++
++		before := git.Stats()["push"]
++		errs := runConcurrently(identities, func(i int) error {
++			if err := envs[i].SetHistoryNote(ctx, shas[i], map[string][]string{"Writer": {strconv.Itoa(i)}}); err != nil {
++				return fmt.Errorf("identity %d: %w", i, err)
++			}
++			return nil
++		})
++		for i, err := range errs {
++			Expect(err).NotTo(HaveOccurred(), "identity %d", i)
++		}
++		after := git.Stats()["push"]
++		Expect(after.Count-before.Count).To(BeNumerically("<=", identities), "a note was pushed more than once")
++		Expect(after.Failures - before.Failures).To(BeZero())
++
++		fetches := git.Stats()["fetch"].Count
++		for i, sha := range shas {
++			note := mustGit(s.bareRepo, "notes", "--ref="+git.PromoterHistoryNotesRef, "show", sha)
++			Expect(strings.TrimSpace(note)).To(Equal(fmt.Sprintf(`{"Writer":["%d"]}`, i)))
++			own, err := envs[i].GetHistoryNote(ctx, sha)
++			Expect(err).NotTo(HaveOccurred())
++			Expect(own).To(Equal(map[string][]string{"Writer": {strconv.Itoa(i)}}))
++		}
++		Expect(git.Stats()["fetch"].Count).To(Equal(fetches), "an identity fetched to read its own note")
++		assertHealthy(envs[0].ClonePath())
++	})
++
++	It("reports a note as written when it was pushed but the identity's notes ref could not be moved", func() {
++		envs := make([]*git.EnvironmentOperations, 3)
++		shas := make([]string, len(envs))
++		for i := range envs {
++			branch := fmt.Sprintf("proposed-%d", i)
++			s.addProposedBranch(branch)
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/default/ctp-%d", i))
++			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
++			sha, err := envs[i].GetBranchSha(ctx, branch, "")
++			Expect(err).NotTo(HaveOccurred())
++			shas[i] = sha
++		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
++
++		// A ref one level below envs[2]'s notes ref keeps git from creating that ref, so envs[2] cannot move it to
++		// the notes commit envs[1]'s batch pushes.
++		sum := sha256.Sum256([]byte("ChangeTransferPolicy/default/ctp-2"))
++		blocker := "refs/notes/promoter/" + hex.EncodeToString(sum[:16]) + "/promoter.history/blocker"
++		mustGit(envs[0].ClonePath(), "update-ref", blocker, shas[2])
++
++		// envs[1] queues first, so it writes the batch that carries envs[2]'s note.
++		var writers sync.WaitGroup
++		release := holdNoteWriter(envs[0], &writers)
++		errs := make([]chan error, len(envs))
++		for i := 1; i < len(envs); i++ {
++			errs[i] = make(chan error, 1)
++			writers.Add(1)
++			go func() {
++				defer GinkgoRecover()
++				defer writers.Done()
++				errs[i] <- envs[i].SetHistoryNote(ctx, shas[i], map[string][]string{"Writer": {strconv.Itoa(i)}})
++			}()
++			Eventually(envs[0].QueuedHistoryNotes).Should(Equal(i))
++		}
++		release()
++		for i := 1; i < len(envs); i++ {
++			Eventually(errs[i]).Should(Receive(Not(HaveOccurred())), "identity %d", i)
++			note := mustGit(s.bareRepo, "notes", "--ref="+git.PromoterHistoryNotesRef, "show", shas[i])
++			Expect(strings.TrimSpace(note)).To(Equal(fmt.Sprintf(`{"Writer":["%d"]}`, i)))
++		}
++
++		// Once the ref can be created again, envs[2] reads its note by fetching the notes ref.
++		mustGit(envs[0].ClonePath(), "update-ref", "-d", blocker)
++		Expect(envs[2].SnapshotRemoteRefs(ctx, "proposed-2")).To(Succeed())
++		Expect(envs[2].FetchNotes(ctx)).To(Succeed())
++		note, err := envs[2].GetHistoryNote(ctx, shas[2])
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Writer": {"2"}}))
++	})
++
++	It("lets another identity take the pushed notes commit without fetching it", func() {
++		s.addProposedBranch("proposed-0")
++		writer := s.newEnv("ChangeTransferPolicy/default/writer")
++		reader := s.newEnv("ChangeTransferPolicy/default/reader")
++		for _, env := range []*git.EnvironmentOperations{writer, reader} {
++			Expect(env.CloneRepo(ctx)).To(Succeed())
++		}
++		DeferCleanup(func() { Expect(writer.RemoveClone()).To(Succeed()) })
++		sha, err := writer.GetBranchSha(ctx, "proposed-0", "")
++		Expect(err).NotTo(HaveOccurred())
++		// Both identities start with every notes ref the remote has.
++		for _, env := range []*git.EnvironmentOperations{writer, reader} {
++			Expect(env.SnapshotRemoteRefs(ctx, "proposed-0")).To(Succeed())
++			Expect(env.FetchNotes(ctx)).To(Succeed())
++		}
++		Expect(writer.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"writer"}})).To(Succeed())
++
++		Expect(reader.SnapshotRemoteRefs(ctx, "proposed-0")).To(Succeed())
++		before := git.Stats()["fetch"].Count
++		Expect(reader.FetchNotes(ctx)).To(Succeed())
++		Expect(git.Stats()["fetch"].Count).To(Equal(before), "the reader fetched the notes commit the writer pushed")
++		note, err := reader.GetHistoryNote(ctx, sha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Writer": {"writer"}}))
++	})
++
++	It("writes every note that queued behind a batch with one fetch and one push", func() {
++		const identities = 5
++		envs := make([]*git.EnvironmentOperations, identities)
++		shas := make([]string, identities)
++		for i := range envs {
++			branch := fmt.Sprintf("proposed-%d", i)
++			s.addProposedBranch(branch)
++			envs[i] = s.newEnv(fmt.Sprintf("ChangeTransferPolicy/default/ctp-%d", i))
++			Expect(envs[i].CloneRepo(ctx)).To(Succeed())
++			sha, err := envs[i].GetBranchSha(ctx, branch, "")
++			Expect(err).NotTo(HaveOccurred())
++			shas[i] = sha
++		}
++		DeferCleanup(func() { Expect(envs[0].RemoveClone()).To(Succeed()) })
++
++		var writers sync.WaitGroup
++		release := holdNoteWriter(envs[0], &writers)
++		done := make(chan []error, 1)
++		writers.Add(1)
++		go func() {
++			defer GinkgoRecover()
++			defer writers.Done()
++			done <- runConcurrently(identities, func(i int) error {
++				if err := envs[i].SetHistoryNote(ctx, shas[i], map[string][]string{"Writer": {strconv.Itoa(i)}}); err != nil {
++					return fmt.Errorf("identity %d: %w", i, err)
++				}
++				return nil
++			})
++		}()
++		Eventually(envs[0].QueuedHistoryNotes).Should(Equal(identities))
++
++		before := git.Stats()
++		release()
++		var errs []error
++		Eventually(done).Should(Receive(&errs))
++		for i, err := range errs {
++			Expect(err).NotTo(HaveOccurred(), "identity %d", i)
++		}
++		after := git.Stats()
++		Expect(after["push"].Count - before["push"].Count).To(BeEquivalentTo(1))
++		Expect(after["fetch"].Count - before["fetch"].Count).To(BeEquivalentTo(1))
++		for i, sha := range shas {
++			note := mustGit(s.bareRepo, "notes", "--ref="+git.PromoterHistoryNotesRef, "show", sha)
++			Expect(strings.TrimSpace(note)).To(Equal(fmt.Sprintf(`{"Writer":["%d"]}`, i)))
++		}
++		Expect(envs[0].QueuedHistoryNotes()).To(BeZero())
++	})
++
++	It("gives up without writing anything when no batch takes its note in time, then writes once one does", func() {
++		DeferCleanup(git.SetHistoryNoteMaxWait(50 * time.Millisecond))
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		sha, err := b.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++
++		release := holdNoteWriter(a, nil)
++
++		By("b's write giving up without fetching or pushing")
++		before := git.Stats()
++		err = b.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"b"}})
++		Expect(err).To(MatchError(git.ErrHistoryNoteBusy))
++		after := git.Stats()
++		Expect(after["fetch"].Count).To(Equal(before["fetch"].Count))
++		Expect(after["push"].Count).To(Equal(before["push"].Count))
++		Expect(mustGit(s.bareRepo, "for-each-ref", git.PromoterHistoryNotesRef)).To(BeEmpty())
++		Expect(b.QueuedHistoryNotes()).To(BeZero(), "the note stayed queued after b gave up")
++
++		By("b writing once the batch in flight has ended")
++		release()
++		Expect(b.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"b"}})).To(Succeed())
++		note, err := b.GetHistoryNote(ctx, sha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Writer": {"b"}}))
++	})
++
++	It("drops the note of a queued writer that stops waiting, and writes the others", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		b := s.newEnv("ChangeTransferPolicy/default/b")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		// Distinct commits, so b's write cannot hide a note a wrote for the same commit.
++		aSha, err := a.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++		bSha, err := b.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(aSha).NotTo(Equal(bSha))
++
++		var writers sync.WaitGroup
++		release := holdNoteWriter(a, &writers)
++		cancelled, cancel := context.WithCancel(ctx)
++		DeferCleanup(cancel)
++		aDone := make(chan error, 1)
++		writers.Add(2)
++		go func() {
++			defer writers.Done()
++			aDone <- a.SetHistoryNote(cancelled, aSha, map[string][]string{"Writer": {"a"}})
++		}()
++		Eventually(a.QueuedHistoryNotes).Should(Equal(1))
++		bDone := make(chan error, 1)
++		go func() {
++			defer writers.Done()
++			bDone <- b.SetHistoryNote(ctx, bSha, map[string][]string{"Writer": {"b"}})
++		}()
++		Eventually(a.QueuedHistoryNotes).Should(Equal(2))
++
++		cancel()
++		Eventually(aDone).Should(Receive(MatchError(context.Canceled)))
++		Expect(a.QueuedHistoryNotes()).To(Equal(1), "a's note is still queued after a stopped waiting")
++		release()
++		Eventually(bDone).Should(Receive(BeNil()))
++		note := mustGit(s.bareRepo, "notes", "--ref="+git.PromoterHistoryNotesRef, "show", bSha)
++		Expect(strings.TrimSpace(note)).To(Equal(`{"Writer":["b"]}`))
++		_, err = runGitCmd(s.bareRepo, "notes", "--ref="+git.PromoterHistoryNotesRef, "show", aSha)
++		Expect(err).To(HaveOccurred(), "a's note was written after a stopped waiting")
++	})
++
++	It("indexes the notes tip its fetch wrote when the remote moved after the probe", func() {
++		s.addProposedBranch("proposed-0")
++		writer := s.newEnv("ChangeTransferPolicy/default/writer")
++		reader := s.newEnv("ChangeTransferPolicy/default/reader")
++		for _, env := range []*git.EnvironmentOperations{writer, reader} {
++			Expect(env.CloneRepo(ctx)).To(Succeed())
++		}
++		DeferCleanup(func() { Expect(writer.RemoveClone()).To(Succeed()) })
++		sha, err := writer.GetBranchSha(ctx, "proposed-0", "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(writer.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"v1"}})).To(Succeed())
++
++		// The reader probes the remote at the first notes commit, which then moves on before it fetches.
++		Expect(reader.SnapshotRemoteRefs(ctx, "proposed-0")).To(Succeed())
++		probed := strings.TrimSpace(mustGit(s.bareRepo, "rev-parse", git.PromoterHistoryNotesRef))
++		Expect(writer.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"v2"}})).To(Succeed())
++		current := strings.TrimSpace(mustGit(s.bareRepo, "rev-parse", git.PromoterHistoryNotesRef))
++		Expect(current).NotTo(Equal(probed))
++		// No ref is indexed at the probed tip any more (the writer's moved on), so the reader fetches.
++		Expect(reader.FetchNotes(ctx)).To(Succeed())
++		readerRef := reader.LocalNotesRef(git.PromoterHistoryNotesRef)
++		Expect(strings.TrimSpace(mustGit(reader.ClonePath(), "rev-parse", readerRef))).To(Equal(current))
++		indexed, ok := git.KnownTipRef(reader.ClonePath(), current)
++		Expect(ok).To(BeTrue(), "the tip the fetch wrote is not indexed")
++		Expect(indexed).To(Equal(readerRef))
++		_, ok = git.KnownTipRef(reader.ClonePath(), probed)
++		Expect(ok).To(BeFalse(), "the probed tip is indexed under a ref that is not there")
++	})
++
++	It("reports busy, not its own failure, to the other writers of a batch whose writer stopped", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() { Expect(a.RemoveClone()).To(Succeed()) })
++		aSha, err := a.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++		bSha, err := a.GetBranchSha(ctx, s.proposed, "")
++		Expect(err).NotTo(HaveOccurred())
++
++		stopped, cancel := context.WithCancel(ctx)
++		cancel()
++		errs := a.WriteHistoryNoteBatch(stopped, aSha, bSha)
++		Expect(errs[0]).To(MatchError(context.Canceled))
++		Expect(errs[0]).NotTo(MatchError(git.ErrHistoryNoteBusy), "the stopped writer's own note")
++		Expect(errs[1]).To(MatchError(git.ErrHistoryNoteBusy), "another writer's note")
++	})
++
++	It("drops cached notes when it takes another identity's notes commit", func() {
++		s.addProposedBranch("proposed-0")
++		writer := s.newEnv("ChangeTransferPolicy/default/writer")
++		reader := s.newEnv("ChangeTransferPolicy/default/reader")
++		for _, env := range []*git.EnvironmentOperations{writer, reader} {
++			Expect(env.CloneRepo(ctx)).To(Succeed())
+ 		}
++		DeferCleanup(func() { Expect(writer.RemoveClone()).To(Succeed()) })
++		sha, err := writer.GetBranchSha(ctx, "proposed-0", "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(writer.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"v1"}})).To(Succeed())
++
++		Expect(reader.SnapshotRemoteRefs(ctx, "proposed-0")).To(Succeed())
++		Expect(reader.FetchNotes(ctx)).To(Succeed())
++		Expect(reader.LoadHistoryNotes(ctx, sha)).To(Succeed())
++
++		Expect(writer.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"v2"}})).To(Succeed())
++		Expect(reader.SnapshotRemoteRefs(ctx, "proposed-0")).To(Succeed())
++		before := git.Stats()["fetch"].Count
++		Expect(reader.FetchNotes(ctx)).To(Succeed())
++		Expect(git.Stats()["fetch"].Count).To(Equal(before), "the reader fetched instead of taking the writer's notes commit")
++		note, err := reader.GetHistoryNote(ctx, sha)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(note).To(Equal(map[string][]string{"Writer": {"v2"}}))
++	})
++
++	It("does not make writers of different clones wait for each other", func() {
++		a := s.newEnv("ChangeTransferPolicy/default/a")
++		otherRepo := s.repo.DeepCopy()
++		otherRepo.Spec.ScmProviderRef.Name = "other-provider"
++		b := git.NewEnvironmentOperations(otherRepo, s.gap, "ChangeTransferPolicy/default/a")
++		Expect(a.CloneRepo(ctx)).To(Succeed())
++		Expect(b.CloneRepo(ctx)).To(Succeed())
++		DeferCleanup(func() {
++			Expect(a.RemoveClone()).To(Succeed())
++			Expect(b.RemoveClone()).To(Succeed())
++		})
++		sha, err := b.GetBranchSha(ctx, s.active, "")
++		Expect(err).NotTo(HaveOccurred())
++
++		holdNoteWriter(a, nil)
++		Expect(b.SetHistoryNote(ctx, sha, map[string][]string{"Writer": {"b"}})).To(Succeed())
++	})
++})
++
++// holdNoteWriter holds env's clone's history-note writer (see HoldHistoryNoteWriter). Before any writer starts,
++// it registers a cleanup that releases the hold and then waits for writers, so a failing spec never leaves a
++// writer queued or running git when the clone is removed. Call it after registering the clone's removal, so the
++// cleanup runs first. The returned release may be called any number of times.
++func holdNoteWriter(env *git.EnvironmentOperations, writers *sync.WaitGroup) func() {
++	GinkgoHelper()
++	release, ok := env.HoldHistoryNoteWriter()
++	Expect(ok).To(BeTrue())
++	var once sync.Once
++	releaseOnce := func() { once.Do(release) }
++	DeferCleanup(func() {
++		releaseOnce()
++		if writers != nil {
++			writers.Wait()
++		}
++	})
++	return releaseOnce
++}
++
++var _ = Describe("objectDirVanished", func() {
++	It("matches git's report that it could not create a loose object's temporary file", func() {
++		Expect(git.ObjectDirVanished("error: unable to create temporary file: No such file or directory\nfatal: failure to merge")).To(BeTrue())
++	})
++
++	It("does not match other failures", func() {
++		Expect(git.ObjectDirVanished("error: unable to create temporary file: Permission denied")).To(BeFalse())
++		Expect(git.ObjectDirVanished("fatal: couldn't find remote ref refs/heads/missing")).To(BeFalse())
++		Expect(git.ObjectDirVanished("")).To(BeFalse())
++	})
++})
++
++var _ = Describe("removeStaleLock", func() {
++	message := func(lock string) string {
++		return "error: Unable to create '" + lock + "': File exists.\n\nAnother git process seems to be running"
++	}
++	writeLock := func(path string, age time.Duration) {
++		GinkgoHelper()
++		Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
++		Expect(os.WriteFile(path, nil, 0o644)).To(Succeed())
++		t := time.Now().Add(-age)
++		Expect(os.Chtimes(path, t, t)).To(Succeed())
++	}
++
++	It("removes an old lock inside the clone, including a ref lock", func() {
++		dir := GinkgoT().TempDir()
++		lock := filepath.Join(dir, "refs", "promoter", "abc", "heads", "main.lock")
++		writeLock(lock, 2*time.Minute)
++		Expect(git.RemoveStaleLock(context.Background(), dir, "cannot lock ref 'x': "+message(dir+"/./refs/promoter/abc/heads/main.lock"))).To(BeTrue())
++		Expect(lock).NotTo(BeAnExistingFile())
++	})
++
++	It("leaves a lock that may still be held", func() {
++		dir := GinkgoT().TempDir()
++		lock := filepath.Join(dir, "packed-refs.lock")
++		writeLock(lock, time.Second)
++		Expect(git.RemoveStaleLock(context.Background(), dir, message(lock))).To(BeFalse())
++		Expect(lock).To(BeAnExistingFile())
++	})
++
++	It("never touches a lock outside the clone", func() {
++		dir := GinkgoT().TempDir()
++		other := GinkgoT().TempDir()
++		lock := filepath.Join(other, "packed-refs.lock")
++		writeLock(lock, time.Hour)
++		Expect(git.RemoveStaleLock(context.Background(), dir, message(lock))).To(BeFalse())
++		Expect(git.RemoveStaleLock(context.Background(), dir, message(dir+"/../"+filepath.Base(other)+"/packed-refs.lock"))).To(BeFalse())
++		Expect(lock).To(BeAnExistingFile())
++	})
++
++	It("ignores errors that are not about an existing lock", func() {
++		Expect(git.RemoveStaleLock(context.Background(), GinkgoT().TempDir(), "fatal: couldn't find remote ref")).To(BeFalse())
+ 	})
+ })
+ 
+ // sharedRepo is a local bare repository with conflicting active/proposed branches.
+-// Each goroutine models a distinct ChangeTransferPolicy identity; because the clone key includes
+-// identity, multiple EnvironmentOperations against the same repo get distinct on-disk clones.
++// Each goroutine models a distinct ChangeTransferPolicy identity; every EnvironmentOperations against
++// the repo shares its one on-disk clone, with its own refs in it.
+ type sharedRepo struct {
+ 	gap      *fakeGitProvider
+ 	repo     *v1alpha1.GitRepository
+@@ -263,16 +1005,15 @@ func buildConflictRepo() *sharedRepo {
+ 	}
+ }
+ 
+-// newEnv returns an EnvironmentOperations for a distinct CTP identity (namespace/name) against the
+-// same repo + activeBranch. Because the clone key includes identity, each env gets its own on-disk
+-// clone.
++// newEnv returns an EnvironmentOperations for a distinct identity against the same repo +
++// activeBranch. Every env shares the repository's clone and has its own refs in it.
+ func (s *sharedRepo) newEnv(identity string) *git.EnvironmentOperations {
+ 	return git.NewEnvironmentOperations(s.repo, s.gap, identity)
+ }
+ 
+ // addProposedBranch creates a distinct proposed branch off base. Distinct CTPs have their own
+ // proposed branches, so concurrent merges push to different remote refs (no remote-push contention)
+-// while still sharing the clone key on repo + activeBranch.
++// while still sharing the clone.
+ func (s *sharedRepo) addProposedBranch(branch string) {
+ 	GinkgoHelper()
+ 	createBranch(s.workDir, s.base, branch, map[string]string{
+@@ -350,13 +1091,17 @@ func gitErr(dir string, args ...string) error {
+ // assertHealthy fails the test if the clone has leftover lock files or fails fsck.
+ func assertHealthy(path string) {
+ 	GinkgoHelper()
+-	for _, lock := range []string{
+-		filepath.Join(path, ".git", "index.lock"),
+-		filepath.Join(path, ".git", "HEAD.lock"),
+-	} {
+-		_, err := os.Stat(lock)
+-		Expect(os.IsNotExist(err)).To(BeTrue(), "stale lock file present: %s", lock)
+-	}
++	var locks []string
++	Expect(filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if !d.IsDir() && strings.HasSuffix(p, ".lock") {
++			locks = append(locks, p)
++		}
++		return nil
++	})).To(Succeed())
++	Expect(locks).To(BeEmpty(), "stale lock files present")
+ 	out, err := runGitCmd(path, "fsck", "--no-progress")
+ 	Expect(err).NotTo(HaveOccurred(), "git fsck for %s\n%s", path, out)
+ }
+diff --git a/internal/git/export_test.go b/internal/git/export_test.go
+index e8327cb..970e79a 100644
+--- a/internal/git/export_test.go
++++ b/internal/git/export_test.go
+@@ -1,6 +1,13 @@
+ package git
+ 
+-import "context"
++import (
++	"context"
++	"fmt"
++	"os"
++	"time"
++
++	"github.com/argoproj-labs/gitops-promoter/internal/utils/gitpaths"
++)
+ 
+ // Test-only aliases for unexported helpers. Visible to package git_test in this directory,
+ // not to other packages that import git.
+@@ -14,6 +21,10 @@ var (
+ 	FullObjectID         = fullObjectID
+ 	RunCmdWithEnv        = runCmdWithEnv
+ 	RollbackFromHistory  = rollbackFromHistory
++	RemoveStaleLock      = removeStaleLock
++	ObjectDirVanished    = objectDirVanished
++	KnownTipRef          = knownTipRef
++	FetchedSha           = fetchedSha
+ )
+ 
+ // DetectRollback exposes detectRollback to package git_test.
+@@ -21,6 +32,71 @@ func (g *EnvironmentOperations) DetectRollback(ctx context.Context, tip, activeP
+ 	return g.detectRollback(ctx, tip, activePath)
+ }
+ 
++// WriteHistoryNoteBatch runs one history-note batch under ctx, with an empty note for each sha, as the writer of
++// the first note. It returns each note's outcome.
++func (g *EnvironmentOperations) WriteHistoryNoteBatch(ctx context.Context, shas ...string) []error {
++	batch := make([]*queuedNote, len(shas))
++	for i, sha := range shas {
++		batch[i] = &queuedNote{sha: sha, payload: "{}", result: make(chan noteResult, 1)}
++	}
++	g.writeHistoryNoteBatch(ctx, batch, batch[0])
++	errs := make([]error, len(batch))
++	for i, n := range batch {
++		errs[i] = (<-n.result).err
++	}
++	return errs
++}
++
++// HoldHistoryNoteWriter makes g's clone look as if a history-note batch were in flight, so SetHistoryNote
++// calls on that clone queue behind it. The returned function ends the pretend batch and chooses the first
++// queued writer to write the next one. It returns false when a batch is really in flight.
++func (g *EnvironmentOperations) HoldHistoryNoteWriter() (func(), bool) {
++	w := historyNoteWriters.get(g.cloneKey())
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if w.busy {
++		return nil, false
++	}
++	w.busy = true
++	return w.handOff, true
++}
++
++// QueuedHistoryNotes returns the number of notes waiting for a batch on g's clone.
++func (g *EnvironmentOperations) QueuedHistoryNotes() int {
++	w := historyNoteWriters.get(g.cloneKey())
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	return len(w.queue)
++}
++
++// SetHistoryNoteMaxWait changes how long SetHistoryNote waits for its batch, and returns the function that
++// restores the previous value.
++func SetHistoryNoteMaxWait(d time.Duration) func() {
++	previous := historyNoteMaxWait
++	historyNoteMaxWait = d
++	return func() { historyNoteMaxWait = previous }
++}
++
++// LocalNotesRef exposes localNotesRef to package git_test.
++func (g *EnvironmentOperations) LocalNotesRef(notesRef string) string {
++	return g.localNotesRef(notesRef)
++}
++
++// RemoveClone deletes the repository's shared clone and forgets it, so a later CloneRepo starts
++// afresh. Every identity of the repository loses its refs. Tests use it to clean up.
++func (g *EnvironmentOperations) RemoveClone() error {
++	path := g.ClonePath()
++	if path == "" {
++		return nil
++	}
++	gitpaths.Delete(g.cloneKey())
++	forgetCloneTips(path)
++	if err := os.RemoveAll(path); err != nil {
++		return fmt.Errorf("failed to remove clone %q: %w", path, err)
++	}
++	return nil
++}
++
+ // Trailers exposes the parsed trailers of a commitObject to package git_test.
+ func (c commitObject) Trailers() map[string][]string { return c.trailers }
+ 
+diff --git a/internal/git/git.go b/internal/git/git.go
+index 00389ec..eabec07 100644
+--- a/internal/git/git.go
++++ b/internal/git/git.go
+@@ -2,36 +2,63 @@
+ //
+ // # Clones
+ //
+-// EnvironmentOperations interacts with a single on-disk clone of a repository. Each clone is keyed by
+-// repo URL + a caller-supplied identity (see NewEnvironmentOperations), so every distinct identity
+-// gets its own clone. Operations that do not need a clone are implemented as
+-// package-level functions that accept a GitOperationsProvider and a GitRepository (for example
+-// LsRemote); prefer those when no clone is required, as they hold no state.
++// EnvironmentOperations works on an on-disk bare repository that is shared by every caller using the
++// same repository through the same SCM provider (see gitpaths.Key). Each caller passes an identity
++// to NewEnvironmentOperations and gets its own private refs inside that repository:
+ //
+-// # Concurrency
++//	remote refs/heads/<branch>  ->  refs/promoter/<token>/heads/<branch>   (TrackingRef)
++//	remote refs/notes/<name>    ->  refs/notes/promoter/<token>/<name>
++//
++// where <token> is derived from the identity. Objects are shared, so a commit one identity fetched
++// is already present for the next, and that identity's fetch transfers no pack. Refs are not
++// shared: one identity's fetch never moves another identity's tracking or notes refs, and a note
++// added locally by one identity stays invisible to the others until it is pushed and fetched.
++// When another identity's ref already points at the tip an identity needs, the identity moves its
++// own ref there instead of fetching, and identities that need the same tip at the same moment wait
++// for one fetch of it (see shared_tips.go).
+ //
+-// EnvironmentOperations is NOT safe for concurrent use within a single identity. Its methods shell
+-// out to git against one bare repository (refs, FETCH_HEAD, and the object store), so concurrent
+-// calls for the same identity can corrupt that state or compute a result from a mix of versions.
+-// Callers MUST serialize all operations for a given identity. (Callers that already process one
+-// owner at a time, such as a controller whose work queue serializes reconciles per object, get this
+-// for free.)
++// Operations that do not need a clone are implemented as package-level functions that accept a
++// GitOperationsProvider and a GitRepository (for example LsRemote); prefer those when no clone is
++// required, as they hold no state.
++//
++// # Concurrency
+ //
+-// Because each identity has its own clone, EnvironmentOperations for DIFFERENT identities are
+-// independent and may be used concurrently. The one exception is remote operations: two identities
+-// targeting the same repo and branch (for example two owners pushing the same branch) can lose a
+-// race on the remote ref. That failure is transient and non-corrupting — git updates refs atomically
+-// and quarantines incoming objects — so retrying (re-fetching and recomputing) eventually succeeds.
++// EnvironmentOperations is NOT safe for concurrent use within a single identity: calls for one
++// identity read and write the same private refs, so concurrent calls can compute a result from a
++// mix of versions. Callers MUST serialize all operations for a given identity. (Callers that
++// already process one owner at a time, such as a controller whose work queue serializes reconciles
++// per object, get this for free.)
++//
++// EnvironmentOperations for DIFFERENT identities may be used concurrently, also on the same
++// repository. Git itself keeps the shared repository consistent: objects are written to new files
++// and renamed into place, every ref update takes a lock file, and the clone is configured to wait
++// for a held ref lock instead of failing at once. No fetch writes FETCH_HEAD or tags, the two
++// pieces of state that are not per ref. Git's automatic gc runs in the shared repository and is
++// safe alongside these writers. The one exception is remote operations: two identities pushing the
++// same branch can lose a race on the remote ref. That failure is transient and non-corrupting, so
++// retrying (re-fetching and recomputing) eventually succeeds.
++//
++// History notes are the one remote ref that every identity of a repository writes, so in a
++// monorepo those pushes would race all the time. SetHistoryNote therefore writes notes in batches
++// per clone: while one batch is in flight, writers queue their notes, and then one of them writes
++// every queued note with one fetch and one push. A writer waits for at most the batch in flight
++// and its own; if its note is not taken within a bound, it gives up with ErrHistoryNoteBusy and
++// the caller tries again later. Writers elsewhere (another process, or a clone of the same URL
++// through another SCM provider) can still race, and the push retry handles them.
++//
++// A git process that is killed while it holds a ref lock leaves the lock file behind, and in a
++// shared repository a stale packed-refs.lock would block every identity's ref deletions. A command
++// that fails on a lock file older than a minute removes it and runs once more.
+ //
+ // The package-level functions that do not use a clone (LsRemote, AddTrailerToCommitMessage,
+ // ParseTrailersFromMessage) are concurrency-safe.
+ //
+ // # Clone
+ //
+-// CloneRepo creates a bare repository: an object store and refs, with no work tree and no index.
+-// It downloads no branch history. Callers fetch the refs they need, and the remote has no fetch
+-// refspec, so a fetch cannot pull every branch by default. Blobs stay promisor objects until a
+-// command reads file contents.
++// CloneRepo creates the bare repository if no identity has yet: an object store and refs, with no
++// work tree and no index. It downloads no branch history. Callers fetch the refs they need, and the
++// remote has no fetch refspec, so a fetch cannot pull every branch by default. Blobs stay promisor
++// objects until a command reads file contents.
+ //
+ //   - Read operations resolve everything from refs and the object DB (rev-parse, ls-tree, show,
+ //     cat-file, log, notes, rev-list, merge-tree --write-tree).
+@@ -41,43 +68,41 @@
+ //     commit straight to the remote ref.
+ //
+ // MAINTAINER NOTE: new code MUST NOT add a work tree or check out this clone (checkout, switch,
+-// restore, reset, pull, merge, add, commit). Prefer object-DB plumbing as the merges do.
++// restore, reset, pull, merge, add, commit), and MUST NOT write a ref outside the identity's own
++// namespace. Prefer object-DB plumbing as the merges do.
+ //
+ // Note on freshness preconditions (a separate concern from the resting-state invariant): operations
+ // that read a specific ref/SHA/note assume the relevant objects were already fetched. HasConflict
+-// and the merges assume origin/<active> and origin/<proposed> were fetched by an earlier
+-// GetBranchSha; SHA-based readers (GetShaMetadataFromGit, GetShaMetadataFromFile,
++// and the merges assume the tracking refs of the active and proposed branches were fetched by an
++// earlier GetBranchSha; SHA-based readers (GetShaMetadataFromGit, GetShaMetadataFromFile,
+ // GetRevListFirstParent, GetTrailers) assume the commit is present; GetHydratorNote assumes
+ // FetchNotes ran. These are forward ordering requirements satisfied by the controller's call
+ // sequence; they are documented per method but not enforced here.
+-//
+-// # Future work
+-//
+-// The per-identity-clone model trades disk space for safety. In the future the library could be made
+-// concurrency-safe within a single identity (for example by serializing access to each clone with a
+-// lock), which would in turn allow multiple identities for the same repo to share one clone to save
+-// disk space. Those improvements are intentionally left for later.
+ package git
+ 
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/sha256"
+ 	_ "embed"
++	"encoding/hex"
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"io/fs"
+ 	"maps"
+ 	"os"
+ 	"os/exec"
+ 	"path"
++	"path/filepath"
++	"regexp"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"time"
+ 
+-	"k8s.io/apimachinery/pkg/util/wait"
+ 	"sigs.k8s.io/controller-runtime/pkg/log"
+ 
+ 	"github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
+@@ -87,12 +112,13 @@ import (
+ 	"github.com/argoproj-labs/gitops-promoter/internal/utils/gitpaths"
+ )
+ 
+-// EnvironmentOperations provides methods for interacting with a specific clone of a Git repository.
++// EnvironmentOperations provides methods for interacting with a Git repository through one identity's
++// private refs in the repository's shared on-disk clone.
+ //
+-// EnvironmentOperations is NOT safe for concurrent use within a single identity: its methods operate
+-// on one bare on-disk repository, so callers must serialize all operations for a given identity.
+-// Distinct identities use distinct repositories and are independent (see the package documentation
+-// for details, including the remote-operation caveat).
++// EnvironmentOperations is NOT safe for concurrent use within a single identity: its methods read and
++// write that identity's refs, so callers must serialize all operations for a given identity. Distinct
++// identities are independent, also on the same repository (see the package documentation for
++// details, including the remote-operation caveat).
+ type EnvironmentOperations struct {
+ 	gap     scms.GitOperationsProvider
+ 	gitRepo *v1alpha1.GitRepository
+@@ -119,6 +145,9 @@ type EnvironmentOperations struct {
+ 	rollbackWalks map[rollbackCacheKey]rollbackWalkResult
+ 
+ 	identity string
++
++	// refToken names this identity's ref namespace in the shared clone. See privateRefToken.
++	refToken string
+ }
+ 
+ // rollbackWalkResult is one rollbackWalk: first-parent commits, newest first, and their content IDs.
+@@ -162,14 +191,15 @@ func gitCommandContext(ctx context.Context, args ...string) *exec.Cmd {
+ }
+ 
+ // NewEnvironmentOperations creates a new EnvironmentOperations instance. The identity parameter is an opaque,
+-// caller-supplied identifier (for example the owning object's namespace/name); together with the repo URL it forms
+-// the clone key, so each identity gets its own on-disk clone. Each identity corresponds to a single environment, so
+-// the active branch is not part of the key. Callers must serialize operations for a given identity.
++// caller-supplied identifier, unique per owner, for example the owning object's kind/namespace/name. It selects
++// the private refs this instance uses in the repository's shared clone, so identities never move each other's
++// refs. Callers must serialize operations for a given identity.
+ func NewEnvironmentOperations(gitRepo *v1alpha1.GitRepository, gap scms.GitOperationsProvider, identity string) *EnvironmentOperations {
+ 	return &EnvironmentOperations{
+ 		gap:          gap,
+ 		gitRepo:      gitRepo,
+ 		identity:     identity,
++		refToken:     privateRefToken(identity),
+ 		blobs:        make(map[string]blobObject),
+ 		commits:      make(map[string]commitObject),
+ 		remoteRefs:   make(map[string]string),
+@@ -178,56 +208,85 @@ func NewEnvironmentOperations(gitRepo *v1alpha1.GitRepository, gap scms.GitOpera
+ 	}
+ }
+ 
+-// cloneKey returns the gitpaths key identifying this environment's on-disk clone.
+-//
+-// The key is the repo URL plus the caller-supplied identity, so each identity gets its own clone. This keeps
+-// concurrent callers that share a repository from interleaving local git operations on a shared working copy.
++// privateRefToken returns the name of an identity's ref namespace. It is a hash rather than the
++// identity itself because identities are free-form: one may end in ".lock" or contain characters git
++// refuses in ref names, and "ns/name" followed by "branch/with/slashes" would be ambiguous.
++func privateRefToken(identity string) string {
++	sum := sha256.Sum256([]byte(identity))
++	return hex.EncodeToString(sum[:16])
++}
++
++// ObjectIdentity returns the identity under which a Kubernetes object owns private refs in its
++// repository's shared clone: "Kind/namespace/name". The kind is needed: without it, a
++// ChangeTransferPolicy named foo-history and the ChangeTransferPolicyHistory of foo, both
++// namespace/name strings, could share refs.
++func ObjectIdentity(kind, namespace, name string) string {
++	return kind + "/" + namespace + "/" + name
++}
++
++// cloneKey returns the gitpaths key identifying this repository's shared on-disk clone: the repo URL as
++// reached through the GitRepository's SCM provider. Every identity with the same key shares the clone.
+ func (g *EnvironmentOperations) cloneKey() gitpaths.Key {
+ 	return gitpaths.Key{
+-		RepoURL:  g.gap.GetGitHttpsRepoUrl(*g.gitRepo),
+-		Identity: g.identity,
++		RepoURL:           g.gap.GetGitHttpsRepoUrl(*g.gitRepo),
++		ProviderKind:      g.gitRepo.SCMCallSCMProviderKind(),
++		ProviderNamespace: g.gitRepo.SCMCallSCMProviderNamespace(),
++		ProviderName:      g.gitRepo.SCMCallSCMProvider(),
+ 	}
+ }
+ 
+-// ClonePath returns the on-disk path of this environment's registered clone, or "" if it has not been cloned.
++// ClonePath returns the on-disk path of the repository's shared clone, or "" if it has not been cloned.
+ //
+-// ClonePath is concurrency-safe: it only reads from the process-wide clone registry (a sync.Map).
++// ClonePath is concurrency-safe: it only reads from the process-wide clone registry.
+ func (g *EnvironmentOperations) ClonePath() string {
+ 	return gitpaths.Get(g.cloneKey())
+ }
+ 
+-// CloneRepo prepares a bare on-disk repository for this identity if one does not already exist.
+-// No branch history is downloaded. Callers fetch the refs they need; the remote has no fetch
+-// refspec, so a later fetch cannot pull every branch by default.
++// TrackingRef returns the local ref that holds this identity's copy of a remote branch: the ref
++// GetBranchSha and FetchBranch update, and the revision to pass to readers such as
++// GetRevListFirstParent.
++func (g *EnvironmentOperations) TrackingRef(branch string) string {
++	return "refs/promoter/" + g.refToken + "/heads/" + branch
++}
++
++// localNotesRef returns the local ref that holds this identity's copy of the remote notes ref
++// notesRef (refs/notes/<name>). It stays under refs/notes/ because git notes --ref prefixes any
++// other name with refs/notes/.
++func (g *EnvironmentOperations) localNotesRef(notesRef string) string {
++	return "refs/notes/promoter/" + g.refToken + "/" + strings.TrimPrefix(notesRef, "refs/notes/")
++}
++
++// CloneRepo creates the repository's shared bare clone if no identity has yet. Concurrent calls for
++// the same repository create it once. No branch history is downloaded. Callers fetch the refs they
++// need; the remote has no fetch refspec, so a later fetch cannot pull every branch by default.
+ func (g *EnvironmentOperations) CloneRepo(ctx context.Context) error {
+ 	if g.ClonePath() != "" {
+-		// Already cloned
+ 		return nil
+ 	}
+-
+ 	logger := log.FromContext(ctx)
++	_, err := gitpaths.GetOrCreate(g.cloneKey(), func() (string, error) {
++		path, err := os.MkdirTemp("", "*")
++		if err != nil {
++			return "", fmt.Errorf("failed to create temp directory: %w", err)
++		}
++		logger.V(4).Info("Created directory", "directory", path)
+ 
+-	path, err := os.MkdirTemp("", "*")
+-	if err != nil {
+-		return fmt.Errorf("failed to create temp directory: %w", err)
+-	}
+-	logger.V(4).Info("Created directory", "directory", path)
+-
+-	start := time.Now()
+-	stdout, stderr, err := g.initClone(ctx, path)
+-	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationClone, metrics.GitOperationResultFromError(err), time.Since(start))
+-	if err != nil {
+-		logger.Error(err, "Cloned repo failed", "repo", g.gap.GetGitHttpsRepoUrl(*g.gitRepo), "stdout", stdout, "stderr", stderr)
+-		if removeErr := os.RemoveAll(path); removeErr != nil {
+-			err = fmt.Errorf("%w (failed to remove incomplete clone %q: %w)", err, path, removeErr)
++		start := time.Now()
++		stdout, stderr, err := g.initClone(ctx, path)
++		metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationClone, metrics.GitOperationResultFromError(err), time.Since(start))
++		if err != nil {
++			logger.Error(err, "Cloned repo failed", "repo", g.gap.GetGitHttpsRepoUrl(*g.gitRepo), "stdout", stdout, "stderr", stderr)
++			if removeErr := os.RemoveAll(path); removeErr != nil {
++				err = fmt.Errorf("%w (failed to remove incomplete clone %q: %w)", err, path, removeErr)
++			}
++			return "", err
+ 		}
+-		return err
++		logger.V(4).Info("Cloned repo successful", "repo", g.gap.GetGitHttpsRepoUrl(*g.gitRepo), "identity", g.identity)
++		return path, nil
++	})
++	if err != nil {
++		return fmt.Errorf("failed to create clone: %w", err)
+ 	}
+-
+-	logger.V(4).Info("Cloned repo successful", "repo", g.gap.GetGitHttpsRepoUrl(*g.gitRepo), "identity", g.identity)
+-
+-	gitpaths.Set(g.cloneKey(), path)
+-
+ 	return nil
+ }
+ 
+@@ -235,6 +294,19 @@ func (g *EnvironmentOperations) CloneRepo(ctx context.Context) error {
+ // only through a later fetch that names them. Blobs stay promisor objects until something reads them.
+ // Command output is returned for the caller to log. It is not included in the error, which is what
+ // surfaces on the reconcile.
++//
++// Many identities write refs in the clone at once, so a held ref lock is waited for (up to ten
++// seconds) rather than failing the command after git's default of a tenth of a second.
++//
++// A clone shared by hundreds of identities holds thousands of refs, and each fetch costs more as packs
++// and loose refs pile up: about a third more with 180 packs than with 50. Automatic gc, which packs
++// refs as well as objects, keeps that in check, so it must not stop:
++//   - repack.writeBitmaps is off. Git writes a bitmap when repacking a bare repository. That fails
++//     in a partial clone as soon as it holds a commit made on top of fetched ones, such as a note or
++//     a merge, and the failed repack fails gc.
++//   - gc.logExpiry is an hour. Background gc records any output in gc.log, even a warning from a
++//     successful run, and skips every automatic gc while that file is younger than gc.logExpiry
++//     (a day by default).
+ func (g *EnvironmentOperations) initClone(ctx context.Context, dir string) (string, string, error) {
+ 	repoURL := g.gap.GetGitHttpsRepoUrl(*g.gitRepo)
+ 	args := []string{"init", "--bare"}
+@@ -265,6 +337,13 @@ func (g *EnvironmentOperations) initClone(ctx context.Context, dir string) (stri
+ [user]
+ 	name = GitOps Promoter
+ 	email = GitOpsPromoter@argoproj.io
++[core]
++	filesRefLockTimeout = 10000
++	packedRefsTimeout = 10000
++[repack]
++	writeBitmaps = false
++[gc]
++	logExpiry = 1.hour
+ `)
+ 	closeErr := config.Close()
+ 	if writeErr != nil {
+@@ -288,17 +367,30 @@ func cmdFailure(err error, stderr string) error {
+ 	return err
+ }
+ 
+-// RemoveClone deletes this environment's on-disk clone and forgets it, so a later CloneRepo for the
+-// same identity clones afresh. It is a no-op when there is no clone. Use it for short-lived
+-// identities whose clone would otherwise stay on disk for the life of the process.
+-func (g *EnvironmentOperations) RemoveClone() error {
+-	path := g.ClonePath()
+-	if path == "" {
++// ReleaseRefs deletes every ref of this identity from the shared clone: its tracking refs and its
++// copies of the notes refs. The objects stay for other identities; git's gc prunes the ones no ref
++// reaches any more. Use it for short-lived identities whose refs would otherwise stay for the life of
++// the process. It is a no-op when there is no clone or the identity has no refs.
++func (g *EnvironmentOperations) ReleaseRefs(ctx context.Context) error {
++	gitPath := g.ClonePath()
++	if gitPath == "" {
+ 		return nil
+ 	}
+-	gitpaths.Delete(g.cloneKey())
+-	if err := os.RemoveAll(path); err != nil {
+-		return fmt.Errorf("failed to remove clone %q: %w", path, err)
++	clear(g.localRefs)
++	clear(g.historyNotes)
++	stdout, stderr, err := g.runCmd(ctx, gitPath, "for-each-ref", "--format=delete %(refname)",
++		"refs/promoter/"+g.refToken+"/", "refs/notes/promoter/"+g.refToken+"/")
++	if err != nil {
++		return fmt.Errorf("failed to list refs to release: %w (stderr: %s)", err, stderr)
++	}
++	if strings.TrimSpace(stdout) == "" {
++		return nil
++	}
++	if _, stderr, err := g.runCmdWithStdin(ctx, gitPath, stdout, "update-ref", "--stdin"); err != nil {
++		return fmt.Errorf("failed to release refs: %w (stderr: %s)", err, stderr)
++	}
++	for line := range strings.Lines(stdout) {
++		forgetRefTip(gitPath, strings.TrimSpace(strings.TrimPrefix(line, "delete ")))
+ 	}
+ 	return nil
+ }
+@@ -359,9 +451,9 @@ func (g *EnvironmentOperations) SnapshotRemoteRefs(ctx context.Context, branches
+ 	if g.ClonePath() != "" {
+ 		localRefs := make([]string, 0, len(refs))
+ 		for _, branch := range branches {
+-			localRefs = append(localRefs, TrackingRef(branch))
++			localRefs = append(localRefs, g.TrackingRef(branch))
+ 		}
+-		localRefs = append(localRefs, HydratorNotesRef, PromoterHistoryNotesRef)
++		localRefs = append(localRefs, g.localNotesRef(HydratorNotesRef), g.localNotesRef(PromoterHistoryNotesRef))
+ 		if _, err := g.localRefShas(ctx, localRefs...); err != nil {
+ 			log.FromContext(ctx).V(4).Info("failed to read local refs for snapshot", "error", err)
+ 		}
+@@ -385,14 +477,6 @@ func branchRef(branch string) string {
+ 	return "refs/heads/" + branch
+ }
+ 
+-// TrackingRef returns the full name of the clone's remote-tracking ref for branch,
+-// refs/remotes/origin/<branch>, which GetBranchSha and FetchBranch keep up to date. Read a branch by
+-// this name, not by origin/<branch>: git resolves the short name to a tag refs/tags/origin/<branch>
+-// before the remote-tracking ref.
+-func TrackingRef(branch string) string {
+-	return "refs/remotes/origin/" + branch
+-}
+-
+ // lsRemoteRefs runs a single ls-remote for the given full ref names and returns the remote SHA of each.
+ // Every requested ref is present in the result; refs that do not exist on the remote map to "".
+ //
+@@ -480,14 +564,17 @@ func (g *EnvironmentOperations) localRefShas(ctx context.Context, refs ...string
+ 	return shas, nil
+ }
+ 
+-// GetBranchSha fetches the given branch when needed and returns the commit SHA at origin/<branch>.
++// GetBranchSha fetches the given branch when needed and returns the commit SHA at TrackingRef(branch).
+ //
+-// The fetch is skipped when the branch's current remote SHA equals the clone's own origin/<branch>
+-// ref: the commit is then already present locally, so rev-parse resolves the tip without a network
+-// fetch. The remote SHA comes from the SnapshotRemoteRefs snapshot when the branch was part of it,
+-// otherwise from a live ls-remote taken here, right before the fetch would run. Comparing against the
+-// clone's own ref keeps the skip decision self-contained: it never relies on a SHA observed by a
+-// different clone/identity or recorded by an earlier reconcile.
++// The fetch is skipped when the branch's current remote SHA equals this identity's tracking ref: the
++// commit is then already present locally, so rev-parse resolves the tip without a network fetch. The
++// remote SHA comes from the SnapshotRemoteRefs snapshot when the branch was part of it, otherwise
++// from a live ls-remote taken here, right before the fetch would run. Comparing against the
++// identity's own ref keeps the skip decision self-contained: it never relies on a SHA observed by a
++// different identity or recorded by an earlier reconcile. When the tracking ref differs but another
++// ref in the shared clone already points at the remote SHA, the fetch is skipped too and only the
++// tracking ref moves (see adoptLocalTip): another identity has fetched that commit already. While
++// another identity is fetching the same remote SHA, this waits for it and reuses its fetch.
+ //
+ // lastKnownHydratedSha is the tip the caller observed on a previous reconcile. When the branch is not
+ // in the snapshot and lastKnownHydratedSha is empty (no SHA has been observed yet, so a fetch is
+@@ -519,59 +606,97 @@ func (g *EnvironmentOperations) GetBranchSha(ctx context.Context, branch, lastKn
+ 	}
+ 
+ 	if remoteSha != "" {
+-		tracking := TrackingRef(branch)
+-		local, err := g.localRefShas(ctx, tracking)
++		// Another identity fetching this tip right now is waited for, and its fetch reused below.
++		release, err := awaitTipFetch(ctx, gitPath, branchRef(branch), remoteSha)
++		if err != nil {
++			return "", err
++		}
++		defer release()
++		reused, err := g.reuseBranchTip(ctx, branch, remoteSha)
+ 		if err != nil {
+ 			return "", err
+ 		}
+-		if local[tracking] == remoteSha {
+-			logger.V(4).Info("local branch already matches remote, skipping fetch", "branch", branch, "sha", remoteSha)
++		if reused {
+ 			return remoteSha, nil
+ 		}
+ 	}
+ 
+-	if err := g.FetchBranch(ctx, branch); err != nil {
++	sha, err := g.fetchBranch(ctx, branch)
++	if err != nil {
+ 		return "", err
+ 	}
+-
+-	// Get the SHA of the remote branch
+-	stdout, stderr, err := g.runCmd(ctx, gitPath, "rev-parse", "--verify", TrackingRef(branch))
+-	if err != nil {
+-		logger.Error(err, "could not get branch sha", "gitError", stderr)
+-		return "", fmt.Errorf("failed to get SHA for branch %q: %w", branch, err)
++	if sha == "" {
++		// The fetch reports the tip it wrote; this only runs if it did not.
++		stdout, stderr, err := g.runCmd(ctx, gitPath, "rev-parse", "--verify", g.TrackingRef(branch))
++		if err != nil {
++			logger.Error(err, "could not get branch sha", "gitError", stderr)
++			return "", fmt.Errorf("failed to get SHA for branch %q: %w", branch, err)
++		}
++		sha = strings.TrimSpace(stdout)
+ 	}
+-
+-	sha := strings.TrimSpace(stdout)
++	g.localRefs[g.TrackingRef(branch)] = sha
++	rememberTip(gitPath, g.TrackingRef(branch), sha)
+ 	logger.V(4).Info("Got branch sha", "branch", branch, "sha", sha)
+ 	return sha, nil
+ }
+ 
+-// FetchBranch fetches the given branch from origin so origin/<branch> reflects the latest remote state.
++// reuseBranchTip reports whether the branch's tracking ref is at remoteSha without a fetch: because it is there
++// already, or because another ref in the shared clone is and the tracking ref was moved to it (see adoptLocalTip).
++func (g *EnvironmentOperations) reuseBranchTip(ctx context.Context, branch, remoteSha string) (bool, error) {
++	logger := log.FromContext(ctx)
++	gitPath := g.ClonePath()
++	tracking := g.TrackingRef(branch)
++	local, err := g.localRefShas(ctx, tracking)
++	if err != nil {
++		return false, err
++	}
++	if local[tracking] == remoteSha {
++		rememberTip(gitPath, tracking, remoteSha)
++		logger.V(4).Info("local branch already matches remote, skipping fetch", "branch", branch, "sha", remoteSha)
++		return true, nil
++	}
++	adopted, err := g.adoptLocalTip(ctx, tracking, remoteSha)
++	if err != nil {
++		logger.V(4).Info("could not reuse the remote tip from the shared clone, fetching", "branch", branch, "error", err)
++	}
++	if adopted {
++		logger.V(4).Info("remote tip already in the shared clone, moved the tracking ref without fetching", "branch", branch, "sha", remoteSha)
++	}
++	return adopted, nil
++}
++
++// FetchBranch fetches the given branch from origin so TrackingRef(branch) reflects the latest remote
++// state.
+ //
+-// Read-only: updates the remote-tracking ref only; never mutates the clone's index/worktree/HEAD.
++// Read-only: updates this identity's tracking ref only; never mutates the clone's index/worktree/HEAD.
+ func (g *EnvironmentOperations) FetchBranch(ctx context.Context, branch string) error {
++	_, err := g.fetchBranch(ctx, branch)
++	return err
++}
++
++// fetchBranch is FetchBranch, and also returns the commit the fetch reported for the tracking ref, or "" if it
++// reported none.
++func (g *EnvironmentOperations) fetchBranch(ctx context.Context, branch string) (string, error) {
+ 	logger := log.FromContext(ctx)
+ 	gitPath := g.ClonePath()
+ 	if gitPath == "" {
+-		return fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
++		return "", fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+ 	}
+ 
+ 	start := time.Now()
+-	// The destination is explicit because the clone has no remote.origin.fetch wildcard.
+-	// `git fetch origin <branch>` would store FETCH_HEAD only and leave origin/<branch> unset.
+-	// --no-tags: with a destination, git also fetches every tag that points into the branch, and
+-	// nothing here reads tags.
+-	refspec := "+" + branchRef(branch) + ":" + TrackingRef(branch)
+-	_, stderr, err := g.runCmd(ctx, gitPath, "fetch", "--no-tags", "origin", refspec)
+-	g.forgetLocalRef(TrackingRef(branch))
++	// The destination is explicit because the clone has no remote.origin.fetch wildcard, and it is
++	// this identity's own ref so other identities' copies of the branch do not move.
++	refspec := "+" + branchRef(branch) + ":" + g.TrackingRef(branch)
++	stdout, stderr, err := g.runCmd(ctx, gitPath, fetchArgs(refspec)...)
++	g.forgetLocalRef(g.TrackingRef(branch))
+ 	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationFetch, metrics.GitOperationResultFromError(err), time.Since(start))
+ 	if err != nil {
+ 		logger.Error(err, "could not fetch branch", "gitError", stderr)
+-		return fmt.Errorf("failed to fetch branch %q: %w", branch, err)
++		return "", fmt.Errorf("failed to fetch branch %q: %w", branch, err)
+ 	}
+ 	logger.V(4).Info("Fetched branch", "branch", branch)
+ 
+-	return nil
++	return fetchedSha(stdout, g.TrackingRef(branch)), nil
+ }
+ 
+ // GetShaMetadataFromFile retrieves commit metadata from the hydrator.metadata file for a given SHA.
+@@ -690,8 +815,148 @@ func LsRemote(ctx context.Context, gap scms.GitOperationsProvider, gitRepo *v1al
+ }
+ 
+ // runCmd runs a git command in the given directory with the provided arguments and returns stdout, stderr, and error.
++// A command that fails on a stale lock file in the clone (see removeStaleLock), or because an object directory
++// vanished while it wrote into it (see objectDirVanished), runs once more.
+ func (g *EnvironmentOperations) runCmd(ctx context.Context, directory string, args ...string) (string, string, error) {
+-	return runCmdWithEnv(ctx, g.gap, directory, nil, args...)
++	stdout, stderr, err := runCmdWithEnv(ctx, g.gap, directory, nil, args...)
++	if err != nil && retryAfterFailure(ctx, directory, stderr) {
++		return runCmdWithEnv(ctx, g.gap, directory, nil, args...)
++	}
++	return stdout, stderr, err
++}
++
++// runCmdWithStdin is runCmd with the given text on stdin.
++func (g *EnvironmentOperations) runCmdWithStdin(ctx context.Context, directory, stdin string, args ...string) (string, string, error) {
++	stdout, stderr, err := runCmdWithEnvAndStdin(ctx, g.gap, directory, nil, strings.NewReader(stdin), args...)
++	if err != nil && retryAfterFailure(ctx, directory, stderr) {
++		return runCmdWithEnvAndStdin(ctx, g.gap, directory, nil, strings.NewReader(stdin), args...)
++	}
++	return stdout, stderr, err
++}
++
++// fetchArgs returns the arguments of a fetch from origin for the given refspecs. Fetches into the
++// shared clone fetch no tags and do not write FETCH_HEAD: both are repository-wide, so concurrent
++// fetches by different identities would race on them, and nothing reads them.
++//
++// --porcelain --verbose makes git report every destination ref on stdout, up to date or not, with the
++// commit it now points at (see fetchedSha), so the caller learns the fetched tip without another git
++// command. --porcelain needs git 2.41.
++func fetchArgs(refspecs ...string) []string {
++	return append([]string{"fetch", "--porcelain", "--verbose", "--no-tags", "--no-write-fetch-head", "origin"}, refspecs...)
++}
++
++// fetchedSha returns the commit that the stdout of a fetch run with fetchArgs reports for localRef, or ""
++// when it reports none. Each line is "<flag> <old> <new> <ref>", where the flag is a space for a
++// fast-forward.
++func fetchedSha(stdout, localRef string) string {
++	for line := range strings.Lines(stdout) {
++		fields := strings.Fields(line)
++		if n := len(fields); n >= 3 && fields[n-1] == localRef {
++			return fields[n-2]
++		}
++	}
++	return ""
++}
++
++// retryAfterFailure reports whether a git command that failed with stderr in the clone at directory should run
++// once more: it failed on a stale lock that has now been removed, or on an object directory that vanished.
++func retryAfterFailure(ctx context.Context, directory, stderr string) bool {
++	if removeStaleLock(ctx, directory, stderr) {
++		return true
++	}
++	if objectDirVanished(stderr) {
++		log.FromContext(ctx).V(4).Info("An object directory vanished while git wrote into it, retrying", "directory", directory)
++		return true
++	}
++	return false
++}
++
++// objectDirVanishedMessage is how git reports that it could not create a loose object's temporary file because
++// the object directory (objects/xx) was gone, even after recreating it. Git creates objects/xx when it is
++// missing and tries once more, but a gc packing loose objects in the background removes the directories it
++// empties, and can remove objects/xx again between the two steps. Identities share the clone and the
++// automatic gc that a fetch starts runs in the background, so another identity's command can be writing an
++// object at that moment. The command fails before it moves any ref, so running it again is safe. Like
++// lockExistsPattern, this matches git's untranslated message.
++const objectDirVanishedMessage = "unable to create temporary file: No such file or directory"
++
++// objectDirVanished reports whether a git command failed because an object directory vanished while it wrote a
++// loose object into it (see objectDirVanishedMessage).
++func objectDirVanished(stderr string) bool {
++	return strings.Contains(stderr, objectDirVanishedMessage)
++}
++
++// staleLockAge is how old a lock file must be before a command that failed on it removes it. Git
++// holds a ref lock for milliseconds, and the clone's lock timeouts make other writers give up after
++// ten seconds, so a lock this old was left by a git process that was killed while holding it.
++const staleLockAge = time.Minute
++
++// staleLockMu serializes removeStaleLock's removals, so that a lock found stale is only removed once.
++var staleLockMu sync.Mutex
++
++var lockExistsPattern = regexp.MustCompile(`Unable to create '([^']+\.lock)': File exists`)
++
++// removeStaleLock removes the lock file named in a git error when it lies inside the clone at dir
++// and is older than staleLockAge, and reports whether it did. Locks git reports from the remote, or
++// from anywhere else, are never touched.
++func removeStaleLock(ctx context.Context, dir, stderr string) bool {
++	if dir == "" {
++		return false
++	}
++	m := lockExistsPattern.FindStringSubmatch(stderr)
++	if m == nil {
++		return false
++	}
++	lock := filepath.Clean(m[1])
++	if !filepath.IsAbs(lock) {
++		lock = filepath.Join(dir, lock)
++	}
++	if !withinDir(dir, lock) {
++		return false
++	}
++	info, err := os.Stat(lock)
++	if err != nil || time.Since(info.ModTime()) < staleLockAge {
++		return false
++	}
++
++	// Several commands can fail on the same stale lock. Once one removes it, its retry can take a new
++	// lock at the same path, which the others must not remove. Removals are serialized, and the lock is
++	// removed only if it is still the file that was found stale: a new lock is a different file. Every
++	// writer to the clone runs in this process, so nothing else removes the stale lock in between.
++	staleLockMu.Lock()
++	defer staleLockMu.Unlock()
++	current, err := os.Stat(lock)
++	switch {
++	case errors.Is(err, fs.ErrNotExist):
++		// Another command removed it, so a retry can go ahead.
++		return true
++	case err != nil:
++		return false
++	case !os.SameFile(info, current):
++		// Another command removed it and a new lock took its place. Leave that one to its owner: the retry
++		// waits for it with the clone's lock timeout.
++		return true
++	case time.Since(current.ModTime()) < staleLockAge:
++		return false
++	}
++	if err := os.Remove(lock); err != nil {
++		log.FromContext(ctx).Error(err, "failed to remove stale git lock file", "lock", lock)
++		return false
++	}
++	log.FromContext(ctx).Info("Removed stale git lock file", "lock", lock, "age", time.Since(info.ModTime()).String())
++	return true
++}
++
++// withinDir reports whether path is inside dir, comparing resolved paths when symlinks can be resolved.
++func withinDir(dir, path string) bool {
++	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
++		dir = resolved
++	}
++	if resolved, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
++		path = filepath.Join(resolved, filepath.Base(path))
++	}
++	rel, err := filepath.Rel(dir, path)
++	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../") && !filepath.IsAbs(rel)
+ }
+ 
+ // runCmdWithEnv is like runCmd but sets additional environment variables (for example
+@@ -788,11 +1053,19 @@ func runCmdWithEnvAndStdin(ctx context.Context, gap scms.GitOperationsProvider,
+ 	cmd.Stdin = stdin
+ 	cmd.Dir = directory
+ 
++	subcommand := ""
++	if len(args) > 0 {
++		subcommand = args[0]
++	}
++	start := time.Now()
+ 	if err = cmd.Start(); err != nil {
++		commandStats.record(subcommand, time.Since(start), nil, true)
+ 		return "", "failed to start", fmt.Errorf("failed to start git command: %w", err)
+ 	}
+ 
+-	if err = cmd.Wait(); err != nil {
++	err = cmd.Wait()
++	commandStats.record(subcommand, time.Since(start), cmd.ProcessState, err != nil)
++	if err != nil {
+ 		stdErr := stderrBuf.String()
+ 		if stdErr != "" {
+ 			return stdoutBuf.String(), stdErr, fmt.Errorf("%w: %s", err, stdErr)
+@@ -806,8 +1079,8 @@ func runCmdWithEnvAndStdin(ctx context.Context, gap scms.GitOperationsProvider,
+ // HasConflict checks if there is a merge conflict between the proposed branch and the active branch using git merge-tree.
+ //
+ // Read-only: uses merge-tree --write-tree, a stateless check that writes only loose objects and never
+-// mutates the clone's index/worktree/HEAD. Requires origin/<active> and origin/<proposed> to have
+-// been fetched (GetBranchSha earlier in the reconcile).
++// mutates the clone's index/worktree/HEAD. Requires the tracking refs of both branches to have been
++// fetched (GetBranchSha earlier in the reconcile).
+ func (g *EnvironmentOperations) HasConflict(ctx context.Context, proposedBranch, activeBranch string) (bool, error) {
+ 	logger := log.FromContext(ctx)
+ 	repoPath := g.ClonePath()
+@@ -819,11 +1092,11 @@ func (g *EnvironmentOperations) HasConflict(ctx context.Context, proposedBranch,
+ 	// synced envs never get here (the controller skips when the SHAs are equal). Tips come from
+ 	// the local ref cache and are passed to merge-tree as SHAs so the cached answer is for exactly
+ 	// the commits that were checked.
+-	activeRev, proposedRev := TrackingRef(activeBranch), TrackingRef(proposedBranch)
++	activeRev, proposedRev := g.TrackingRef(activeBranch), g.TrackingRef(proposedBranch)
+ 	var key conflictKey
+-	if tips, err := g.localRefShas(ctx, TrackingRef(activeBranch), TrackingRef(proposedBranch)); err == nil &&
+-		tips[TrackingRef(activeBranch)] != "" && tips[TrackingRef(proposedBranch)] != "" {
+-		activeRev, proposedRev = tips[TrackingRef(activeBranch)], tips[TrackingRef(proposedBranch)]
++	if tips, err := g.localRefShas(ctx, activeRev, proposedRev); err == nil &&
++		tips[activeRev] != "" && tips[proposedRev] != "" {
++		activeRev, proposedRev = tips[activeRev], tips[proposedRev]
+ 		key = conflictKey{repoURL: g.gap.GetGitHttpsRepoUrl(*g.gitRepo), activeSha: activeRev, proposedSha: proposedRev}
+ 		if conflict, ok := conflicts.get(key); ok {
+ 			logger.V(4).Info("Using cached merge-tree result", "proposedBranch", proposedBranch, "activeBranch", activeBranch, "conflict", conflict)
+@@ -913,14 +1186,14 @@ func (c *conflictCache) put(key conflictKey, conflict bool) {
+ //
+ // Operates on the object DB only: it builds the merge commit with commit-tree and pushes it directly,
+ // never checking out or otherwise mutating the clone's worktree/index/HEAD (see the package "Clone
+-// state invariant" docs). Requires origin/<proposed> and origin/<active> to have been fetched
++// state invariant" docs). Requires the tracking refs of both branches to have been fetched
+ // (GetBranchSha earlier in the reconcile).
+ func (g *EnvironmentOperations) MergeWithOursStrategy(ctx context.Context, proposedBranch, activeBranch string) error {
+ 	logger := log.FromContext(ctx)
+ 	gitPath := g.ClonePath()
+ 
+-	proposedRef := TrackingRef(proposedBranch)
+-	activeRef := TrackingRef(activeBranch)
++	proposedRef := g.TrackingRef(proposedBranch)
++	activeRef := g.TrackingRef(activeBranch)
+ 
+ 	// The "ours" strategy keeps proposed's tree wholesale and records active as a second parent. We
+ 	// build that commit directly from the already-fetched refs, so nothing is checked out and the
+@@ -940,11 +1213,13 @@ func (g *EnvironmentOperations) MergeWithOursStrategy(ctx context.Context, propo
+ 	}
+ 
+ 	// Push the computed commit straight to the remote proposed ref; no local branch, no checkout.
+-	// origin/<proposed> stays at the pre-push tip until the next fetch. This clone has no fetch
+-	// refspec, so git push does not move that remote-tracking ref.
++	// The tracking ref stays at the pre-push tip until the next fetch: git push only moves a local
++	// ref that a fetch refspec maps to the destination, and this clone has none.
++	pushStart := time.Now()
+ 	_, stderr, err = g.runCmd(ctx, gitPath, "push", "origin", commitSha+":refs/heads/"+proposedBranch)
++	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationPush, metrics.GitOperationResultFromError(err), time.Since(pushStart))
+ 	g.forgetRemoteRef(branchRef(proposedBranch))
+-	g.forgetLocalRef(TrackingRef(proposedBranch))
++	g.forgetLocalRef(g.TrackingRef(proposedBranch))
+ 	if err != nil {
+ 		logger.Error(err, "Failed to push merged branch", "proposedBranch", proposedBranch, "activeBranch", activeBranch, "stderr", stderr)
+ 		return fmt.Errorf("failed to push merged branch %q: %w (stderr: %s)", proposedBranch, err, stderr)
+@@ -961,13 +1236,13 @@ func (g *EnvironmentOperations) MergeWithOursStrategy(ctx context.Context, propo
+ // GIT_INDEX_FILE), creates the merge commit with commit-tree, and pushes it directly. The clone's
+ // real index/worktree/HEAD are never touched, so this cannot be wedged by — or leave behind — a
+ // dirty worktree or an in-progress merge (see the package "Clone state invariant" docs). Requires
+-// origin/<proposed> and origin/<active> to have been fetched (GetBranchShas earlier in the reconcile).
++// the tracking refs of both branches to have been fetched (GetBranchSha earlier in the reconcile).
+ func (g *EnvironmentOperations) MergeWithOursStrategyForPath(ctx context.Context, proposedBranch, activeBranch, activePath string) error {
+ 	logger := log.FromContext(ctx)
+ 	gitPath := g.ClonePath()
+ 
+-	proposedRef := TrackingRef(proposedBranch)
+-	activeRef := TrackingRef(activeBranch)
++	proposedRef := g.TrackingRef(proposedBranch)
++	activeRef := g.TrackingRef(activeBranch)
+ 
+ 	// Active wins outside activePath, proposed wins inside it (including deletions).
+ 	treeSha, err := g.overlayPathTree(ctx, activeRef, proposedRef, activePath)
+@@ -985,11 +1260,13 @@ func (g *EnvironmentOperations) MergeWithOursStrategyForPath(ctx context.Context
+ 	}
+ 
+ 	// Push the computed commit straight to the remote proposed ref; no local branch, no checkout.
+-	// origin/<proposed> stays at the pre-push tip until the next fetch. This clone has no fetch
+-	// refspec, so git push does not move that remote-tracking ref.
++	// The tracking ref stays at the pre-push tip until the next fetch: git push only moves a local
++	// ref that a fetch refspec maps to the destination, and this clone has none.
++	pushStart := time.Now()
+ 	_, stderr, err := g.runCmd(ctx, gitPath, "push", "origin", commitSha+":refs/heads/"+proposedBranch)
++	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationPush, metrics.GitOperationResultFromError(err), time.Since(pushStart))
+ 	g.forgetRemoteRef(branchRef(proposedBranch))
+-	g.forgetLocalRef(TrackingRef(proposedBranch))
++	g.forgetLocalRef(g.TrackingRef(proposedBranch))
+ 	if err != nil {
+ 		logger.Error(err, "Failed to push merged branch", "proposedBranch", proposedBranch, "activeBranch", activeBranch, "stderr", stderr)
+ 		return fmt.Errorf("failed to push merged branch %q: %w (stderr: %s)", proposedBranch, err, stderr)
+@@ -1000,7 +1277,7 @@ func (g *EnvironmentOperations) MergeWithOursStrategyForPath(ctx context.Context
+ }
+ 
+ // GetRevListFirstParent retrieves the first-parent commit SHAs starting at revision using git rev-list.
+-// revision may be a branch ref (e.g. origin/main) or a commit SHA.
++// revision may be a tracking ref (TrackingRef) or a commit SHA.
+ //
+ // Read-only: never mutates the clone's index/worktree/HEAD. Requires the revision's commits to have
+ // been fetched.
+@@ -1075,15 +1352,18 @@ func (g *EnvironmentOperations) PromotionHistoryNotesSnapshot() (sha string, ok
+ //
+ // Read-only: never mutates the clone's index/worktree/HEAD.
+ func (g *EnvironmentOperations) PromotionHistoryNotesLocal(ctx context.Context) (string, error) {
+-	local, err := g.localRefShas(ctx, PromoterHistoryNotesRef)
++	// This identity's copy of the notes ref in the shared clone (see localNotesRef).
++	localRef := g.localNotesRef(PromoterHistoryNotesRef)
++	local, err := g.localRefShas(ctx, localRef)
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	return local[PromoterHistoryNotesRef], nil
++	return local[localRef], nil
+ }
+ 
+-// FetchNotes brings the local notes refs (HydratorNotesRef, PromoterHistoryNotesRef) up to date with
+-// the remote. A ref is only fetched when its remote tip differs from the local one; the remote tips
++// FetchNotes brings this identity's copies of the notes refs (HydratorNotesRef,
++// PromoterHistoryNotesRef) up to date with the remote. A ref is only fetched when its remote tip differs from the local one
++// and no other ref in the shared clone points at that tip already (see adoptLocalTip); the remote tips
+ // come from the SnapshotRemoteRefs snapshot (used by at most one FetchNotes call), or from a single
+ // ls-remote taken here when there is none.
+ // A notes ref missing on the remote is not an error.
+@@ -1111,7 +1391,7 @@ func (g *EnvironmentOperations) FetchNotes(ctx context.Context) error {
+ 			// Fall back to fetching every ref; fetchNotesRef reports the underlying failure.
+ 			logger.V(4).Info("ls-remote probe for notes refs failed, fetching unconditionally", "error", err)
+ 			for _, ref := range notesRefs {
+-				if err := g.fetchNotesRef(ctx, ref); err != nil {
++				if _, err := g.fetchNotesRef(ctx, ref); err != nil {
+ 					return err
+ 				}
+ 			}
+@@ -1120,7 +1400,11 @@ func (g *EnvironmentOperations) FetchNotes(ctx context.Context) error {
+ 		maps.Copy(remote, probed)
+ 	}
+ 
+-	local, err := g.localRefShas(ctx, notesRefs...)
++	localNames := make([]string, 0, len(notesRefs))
++	for _, ref := range notesRefs {
++		localNames = append(localNames, g.localNotesRef(ref))
++	}
++	local, err := g.localRefShas(ctx, localNames...)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -1129,65 +1413,138 @@ func (g *EnvironmentOperations) FetchNotes(ctx context.Context) error {
+ 	// single ref is missing, and either ref can legitimately be absent.
+ 	for _, ref := range notesRefs {
+ 		remoteSha := remote[ref]
++		localSha := local[g.localNotesRef(ref)]
+ 		if remoteSha == "" {
+ 			logger.V(4).Info("Git notes ref does not exist on remote", "ref", ref)
+-			if local[ref] != "" {
++			if localSha != "" {
+ 				if err := g.deleteLocalNotesRef(ctx, ref); err != nil {
+ 					return err
+ 				}
+ 			}
+ 			continue
+ 		}
+-		if local[ref] == remoteSha {
++		if localSha == remoteSha {
++			rememberTip(g.ClonePath(), g.localNotesRef(ref), remoteSha)
+ 			logger.V(4).Info("Git notes ref unchanged on remote, skipping fetch", "ref", ref)
+ 			continue
+ 		}
+-		if err := g.fetchNotesRef(ctx, ref); err != nil {
++		if err := g.adoptOrFetchNotesRef(ctx, ref, remoteSha); err != nil {
+ 			return err
+ 		}
+ 	}
+ 	return nil
+ }
+ 
+-// fetchNotesRef fetches a single notes ref from origin, tolerating a missing remote ref.
++// adoptOrFetchNotesRef brings this identity's copy of the notes ref to remoteSha: from another ref in the shared
++// clone when one points there (see adoptLocalTip), otherwise with a fetch. While another identity fetches the same
++// tip it waits, then reuses that fetch.
++func (g *EnvironmentOperations) adoptOrFetchNotesRef(ctx context.Context, ref, remoteSha string) error {
++	logger := log.FromContext(ctx)
++	gitPath := g.ClonePath()
++	release, err := awaitTipFetch(ctx, gitPath, ref, remoteSha)
++	if err != nil {
++		return err
++	}
++	defer release()
++	localRef := g.localNotesRef(ref)
++	adopted, err := g.adoptLocalTip(ctx, localRef, remoteSha)
++	if err != nil {
++		logger.V(4).Info("could not reuse the remote notes from the shared clone, fetching", "ref", ref, "error", err)
++	}
++	if adopted {
++		if ref == PromoterHistoryNotesRef {
++			// The ref moved without fetchNotesRef, which would have dropped the cached notes.
++			clear(g.historyNotes)
++		}
++		logger.V(4).Info("Remote notes already in the shared clone, moved the local notes ref without fetching", "ref", ref)
++		return nil
++	}
++	fetched, err := g.fetchNotesRef(ctx, ref)
++	if err != nil {
++		return err
++	}
++	// The fetch moves localRef to the remote's current tip, which can be newer than remoteSha, so index the tip
++	// it reports. It reports none when the remote ref was deleted meanwhile, and then there is nothing to index.
++	rememberTip(gitPath, localRef, fetched)
++	return nil
++}
++
++// adoptLocalTip points this identity's ref at sha without fetching when another ref in the shared clone points at
++// sha, and reports whether it did. It looks sha up in the tip index (see shared_tips.go) and returns false, with no
++// error and no git command, when no ref is indexed there.
++//
++// The indexed ref is checked in the same update-ref transaction that moves ref: the transaction fails, and the
++// entry is dropped, when the indexed ref no longer points at sha. A stale entry therefore makes the caller fetch;
++// it never moves ref to a commit no ref holds.
++//
++// A ref in the clone only ever points at a commit whose history is complete in the clone, as far as the
++// clone's partial-clone filter keeps it: fetch checks connectivity before it moves a ref, and the commits the
++// promoter writes (notes, merges, restores) are made on top of fetched ones. A fetch of sha would therefore
++// download nothing and only move the ref, which is all this does. Only a ref counts, not a bare object, since an
++// object can be present while parts of its history are not.
+ //
+-// Read-only: updates the notes ref only; never mutates the clone's index/worktree/HEAD.
+-func (g *EnvironmentOperations) fetchNotesRef(ctx context.Context, ref string) error {
++// Writes only the given ref; never mutates the clone's index/worktree/HEAD.
++func (g *EnvironmentOperations) adoptLocalTip(ctx context.Context, ref, sha string) (bool, error) {
++	gitPath := g.ClonePath()
++	src, ok := knownTipRef(gitPath, sha)
++	if !ok || src == ref {
++		return false, nil
++	}
++	tx := "start\nverify " + src + " " + sha + "\nupdate " + ref + " " + sha + "\ncommit\n"
++	_, stderr, err := g.runCmdWithStdin(ctx, gitPath, tx, "update-ref", "--stdin")
++	g.forgetLocalRef(ref)
++	if err != nil {
++		forgetTip(gitPath, src, sha)
++		return false, fmt.Errorf("failed to point %q at %q from %q: %w (stderr: %s)", ref, sha, src, err, stderr)
++	}
++	g.localRefs[ref] = sha
++	rememberTip(gitPath, ref, sha)
++	return true, nil
++}
++
++// fetchNotesRef fetches a single remote notes ref into this identity's copy of it, tolerating a
++// missing remote ref. It returns the notes commit the fetch reported for that copy, or "" when there is none
++// (the remote ref is missing) or the fetch did not report one.
++//
++// Read-only: updates the identity's notes ref only; never mutates the clone's index/worktree/HEAD.
++func (g *EnvironmentOperations) fetchNotesRef(ctx context.Context, ref string) (string, error) {
+ 	logger := log.FromContext(ctx)
+ 	gitPath := g.ClonePath()
+ 	if gitPath == "" {
+-		return fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
++		return "", fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+ 	}
+ 
+ 	// Fetch the notes ref from origin. We use + to force update in case of divergence.
+ 	start := time.Now()
+-	_, stderr, err := g.runCmd(ctx, gitPath, "fetch", "--no-tags", "origin", "+"+ref+":"+ref)
+-	g.forgetLocalRef(ref)
++	localRef := g.localNotesRef(ref)
++	stdout, stderr, err := g.runCmd(ctx, gitPath, fetchArgs("+"+ref+":"+localRef)...)
++	g.forgetLocalRef(localRef)
+ 	if err != nil {
+ 		// Notes ref might not exist yet, which is fine
+ 		if strings.Contains(stderr, "couldn't find remote ref") {
+ 			metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationFetchNotes, metrics.GitOperationResultSuccess, time.Since(start))
+ 			logger.V(4).Info("Git notes ref does not exist on remote", "ref", ref)
+-			return g.deleteLocalNotesRef(ctx, ref)
++			return "", g.deleteLocalNotesRef(ctx, ref)
+ 		}
+ 		metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationFetchNotes, metrics.GitOperationResultFailure, time.Since(start))
+ 		logger.Error(err, "Failed to fetch git notes", "stderr", stderr)
+-		return fmt.Errorf("failed to fetch git notes for ref %q: %w", ref, err)
++		return "", fmt.Errorf("failed to fetch git notes for ref %q: %w", ref, err)
+ 	}
+ 	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationFetchNotes, metrics.GitOperationResultSuccess, time.Since(start))
+ 
+ 	logger.V(4).Info("Fetched git notes", "ref", ref)
+-	return nil
++	return fetchedSha(stdout, localRef), nil
+ }
+ 
+-// deleteLocalNotesRef drops a notes ref that does not exist on the remote. A note added locally whose push
+-// failed would otherwise outlive the failure, and GetHistoryNote would report it as written. Deleting a
+-// ref that is already absent succeeds.
++// deleteLocalNotesRef drops this identity's copy of a notes ref that does not exist on the remote. A
++// note added locally whose push failed would otherwise outlive the failure, and GetHistoryNote would
++// report it as written. Deleting a ref that is already absent succeeds.
+ //
+ // Read-only with respect to the clone's index/worktree/HEAD.
+ func (g *EnvironmentOperations) deleteLocalNotesRef(ctx context.Context, ref string) error {
+-	_, stderr, err := g.runCmd(ctx, g.ClonePath(), "update-ref", "-d", ref)
+-	g.forgetLocalRef(ref)
++	localRef := g.localNotesRef(ref)
++	_, stderr, err := g.runCmd(ctx, g.ClonePath(), "update-ref", "-d", localRef)
++	g.forgetLocalRef(localRef)
+ 	if ref == PromoterHistoryNotesRef {
+ 		clear(g.historyNotes)
+ 	}
+@@ -1208,7 +1565,7 @@ func (g *EnvironmentOperations) GetHydratorNote(ctx context.Context, sha string)
+ 		return nil, fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+ 	}
+ 
+-	stdout, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+HydratorNotesRef, "show", sha)
++	stdout, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+g.localNotesRef(HydratorNotesRef), "show", sha)
+ 	if err != nil {
+ 		// No note for this commit is not an error - git outputs "error: no note found for object <sha>"
+ 		if strings.Contains(strings.ToLower(stderr), "no note found") {
+@@ -1245,7 +1602,7 @@ func (g *EnvironmentOperations) GetHistoryNote(ctx context.Context, sha string)
+ 	if !ok {
+ 		var stderr string
+ 		var err error
+-		stdout, stderr, err = g.runCmd(ctx, gitPath, "notes", "--ref="+PromoterHistoryNotesRef, "show", sha)
++		stdout, stderr, err = g.runCmd(ctx, gitPath, "notes", "--ref="+g.localNotesRef(PromoterHistoryNotesRef), "show", sha)
+ 		if err != nil {
+ 			// No note for this commit is not an error - git outputs "error: no note found for object <sha>"
+ 			if strings.Contains(strings.ToLower(stderr), "no note found") {
+@@ -1271,114 +1628,6 @@ func (g *EnvironmentOperations) GetHistoryNote(ctx context.Context, sha string)
+ 	return trailers, nil
+ }
+ 
+-// setHistoryNoteMaxAttempts bounds the fetch/add/push retry loop in SetHistoryNote. The notes ref is shared
+-// by every clone of the repository, so concurrent writers can race on the push; each retry re-fetches the
+-// ref and re-applies the note on top of the latest remote state.
+-const setHistoryNoteMaxAttempts = 3
+-
+-// setHistoryNoteRetryBaseDelay is the base delay before each in-loop retry after a rejected notes push.
+-// Actual sleep is Jitter(base*attempt, 1.0): ~50–100ms before attempt 2, ~100–200ms before attempt 3
+-// (~150–300ms total sleep when all three push attempts are rejected).
+-const setHistoryNoteRetryBaseDelay = 50 * time.Millisecond
+-
+-// SetHistoryNote attaches (or overwrites) the promotion-history note on the given commit SHA and pushes
+-// PromoterHistoryNotesRef to origin. The payload is JSON-encoded; GetHistoryNote is the reader.
+-// Retries on non-fast-forward pushes since concurrent clones of the same repository share the remote ref.
+-//
+-// Writes only the notes ref and its objects; never mutates the clone's index/worktree/HEAD.
+-func (g *EnvironmentOperations) SetHistoryNote(ctx context.Context, sha string, payload map[string][]string) error {
+-	return g.SetHistoryNotes(ctx, map[string]map[string][]string{sha: payload})
+-}
+-
+-// SetHistoryNotes is SetHistoryNote for several commits at once: every note is added locally and the
+-// notes ref is pushed once, with the same fetch/add/push retry.
+-//
+-// Known limitation: payloads are built by the caller before the first fetch and replace each note
+-// whole. A note another writer pushed for one of these commits after the caller read it, and before
+-// the fetch below, is overwritten: the push still succeeds because it builds on the fetched ref. See
+-// WriteRestoreNote and BackfillRestoreNotes for what that can lose. Closing it means building each
+-// payload from the note as fetched, on every attempt.
+-func (g *EnvironmentOperations) SetHistoryNotes(ctx context.Context, payloads map[string]map[string][]string) error {
+-	logger := log.FromContext(ctx)
+-	if len(payloads) == 0 {
+-		return nil
+-	}
+-	gitPath := g.ClonePath()
+-	if gitPath == "" {
+-		return fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+-	}
+-
+-	shas := slices.Sorted(maps.Keys(payloads))
+-	payloadJSON := make(map[string]string, len(shas))
+-	for _, sha := range shas {
+-		encoded, err := json.Marshal(payloads[sha])
+-		if err != nil {
+-			return fmt.Errorf("failed to marshal history note payload for sha %q: %w", sha, err)
+-		}
+-		payloadJSON[sha] = string(encoded)
+-	}
+-	label := shas[0]
+-	if len(shas) > 1 {
+-		label = fmt.Sprintf("%s and %d more", shas[0], len(shas)-1)
+-	}
+-
+-	var lastErr error
+-	for attempt := 1; attempt <= setHistoryNoteMaxAttempts; attempt++ {
+-		// Force-fetch deliberately discards any local note state so the add below re-applies on top of the
+-		// latest remote state.
+-		if err := g.fetchNotesRef(ctx, PromoterHistoryNotesRef); err != nil {
+-			return err
+-		}
+-
+-		for _, sha := range shas {
+-			// -f overwrites an existing note, which keeps retried reconciles idempotent.
+-			_, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+PromoterHistoryNotesRef, "add", "-f", "-m", payloadJSON[sha], sha)
+-			g.forgetLocalRef(PromoterHistoryNotesRef)
+-			// LoadHistoryNotes may have cached the previous note for this commit. Drop it so a later
+-			// GetHistoryNote reads the note just written instead of the pre-write text.
+-			delete(g.historyNotes, strings.ToLower(sha))
+-			if err != nil {
+-				logger.Error(err, "Failed to add history note", "sha", sha, "stderr", stderr)
+-				return fmt.Errorf("failed to add history note for sha %q: %w", sha, err)
+-			}
+-		}
+-
+-		start := time.Now()
+-		_, stderr, err := g.runCmd(ctx, gitPath, "push", "origin", PromoterHistoryNotesRef+":"+PromoterHistoryNotesRef)
+-		metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationPushNotes, metrics.GitOperationResultFromError(err), time.Since(start))
+-		if err == nil {
+-			g.forgetRemoteRef(PromoterHistoryNotesRef)
+-			logger.V(4).Info("Pushed history note", "sha", label, "attempt", attempt)
+-			return nil
+-		}
+-
+-		lastErr = fmt.Errorf("failed to push history note for sha %q: %w", label, err)
+-		if !isRetryableHistoryNotePushStderr(stderr) {
+-			logger.Error(err, "Failed to push history note", "sha", label, "stderr", stderr)
+-			return lastErr
+-		}
+-		logger.V(4).Info("History note push rejected, retrying", "sha", label, "attempt", attempt, "stderr", stderr)
+-		if attempt < setHistoryNoteMaxAttempts {
+-			delay := wait.Jitter(time.Duration(attempt)*setHistoryNoteRetryBaseDelay, 1.0)
+-			select {
+-			case <-ctx.Done():
+-				return fmt.Errorf("failed to push history note for sha %q: %w", label, ctx.Err())
+-			case <-time.After(delay):
+-			}
+-		}
+-	}
+-
+-	return fmt.Errorf("failed to push history note after %d attempts: %w", setHistoryNoteMaxAttempts, lastErr)
+-}
+-
+-func isRetryableHistoryNotePushStderr(stderr string) bool {
+-	return strings.Contains(stderr, "non-fast-forward") ||
+-		strings.Contains(stderr, "fetch first") ||
+-		strings.Contains(stderr, "[rejected]") ||
+-		strings.Contains(stderr, "cannot lock ref") ||
+-		strings.Contains(stderr, "remote rejected")
+-}
+-
+ // CommitIsAncestor reports whether ancestor is an ancestor of descendant.
+ // The same SHA is not an ancestor here: a pull request needs a commit that exists only on the
+ // proposed side. git merge-base --is-ancestor exits 1 when the relationship does not hold.
+@@ -1434,8 +1683,8 @@ func (g *EnvironmentOperations) CommitExists(ctx context.Context, sha string) bo
+ 	return err == nil
+ }
+ 
+-// notedObjects returns the set of object SHAs that have a note in the given notes ref, without reading
+-// any note contents. A missing notes ref yields an empty set.
++// notedObjects returns the set of object SHAs that have a note in this identity's copy of the given
++// remote notes ref, without reading any note contents. A missing notes ref yields an empty set.
+ //
+ // Read-only: never mutates the clone's index/worktree/HEAD.
+ func (g *EnvironmentOperations) notedObjects(ctx context.Context, ref string) (map[string]struct{}, error) {
+@@ -1444,7 +1693,7 @@ func (g *EnvironmentOperations) notedObjects(ctx context.Context, ref string) (m
+ 		return nil, fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
+ 	}
+ 
+-	stdout, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+ref, "list")
++	stdout, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+g.localNotesRef(ref), "list")
+ 	if err != nil {
+ 		return nil, fmt.Errorf("failed to list notes in %q: %w (stderr: %s)", ref, err, stderr)
+ 	}
+@@ -1648,22 +1897,24 @@ type RestoreResult struct {
+ // both notes refs, then fetches only the refs whose local copy differs. A clone that just ran
+ // already has the branch, so that fetch is skipped when the snapshot matches.
+ //
+-// The git commands run, in order (A = activeBranch, T = targetSha):
++// The git commands run, in order (A = activeBranch, T = targetSha; refs/promoter/<t>/heads/A is
++// TrackingRef(A) and refs/notes/promoter/<t>/<name> this identity's copy of refs/notes/<name>):
+ //
+ //	git ls-remote <url> refs/heads/A refs/notes/hydrator.metadata refs/notes/promoter.history
+ //	git for-each-ref ...                                                       # local tips for the snapshot
+-//	git fetch origin A                      && git rev-parse origin/A          # activeTip; skipped when origin/A matches the snapshot
++//	git fetch origin +refs/heads/A:refs/promoter/<t>/heads/A                   # skipped when the tracking ref matches the snapshot
++//	git rev-parse refs/promoter/<t>/heads/A                                    # activeTip
+ //	git cat-file -e T^{commit}                                                 # T must be a commit
+ //	git merge-base --is-ancestor T <activeTip>                                 # skipped when T is activeTip
+-//	git fetch origin +refs/notes/hydrator.metadata:refs/notes/hydrator.metadata  # skipped when the snapshot matches
+-//	git fetch origin +refs/notes/promoter.history:refs/notes/promoter.history    # skipped when the snapshot matches
+-//	git log --no-walk=unsorted --stdin -z --no-notes --notes=refs/notes/promoter.history --pretty=format:%H%x00%N
++//	git fetch origin +refs/notes/hydrator.metadata:refs/notes/promoter/<t>/hydrator.metadata  # skipped when the snapshot matches
++//	git fetch origin +refs/notes/promoter.history:refs/notes/promoter/<t>/promoter.history    # skipped when the snapshot matches
++//	git log --no-walk=unsorted --stdin -z --no-notes --notes=refs/notes/promoter/<t>/promoter.history --pretty=format:%H%x00%N
+ //	                                                                         # activeTip and T; later notes show calls are served from this
+ //
+ //	# tree to restore
+ //	git rev-parse --verify T^{tree}                                            # no activePath
+ //	# with activePath, in a throwaway index (GIT_INDEX_FILE=tmp):
+-//	git read-tree origin/A
++//	git read-tree refs/promoter/<t>/heads/A
+ //	git rm -r -f --cached --ignore-unmatch -- ':(literal)<activePath>'
+ //	git ls-tree T -- ':(literal)<activePath>'                                  # skip overlay if absent
+ //	git read-tree --prefix=<activePath>/ T:<activePath>
+@@ -1706,9 +1957,13 @@ type RestoreResult struct {
+ //	Promoter-restored-from: T'
+ //	# copy T's note from the prefetch above
+ //	# when that note is absent, empty, or not valid JSON, build it from T's commit trailers (cached above)
+-//	git fetch origin +refs/notes/promoter.history:refs/notes/promoter.history
+-//	git notes --ref=refs/notes/promoter.history add -f -m '<json>' <restoreSha>
+-//	git push origin refs/notes/promoter.history:refs/notes/promoter.history
++//	# The note goes through SetHistoryNote's batch. The three commands below are the ones a restore that
++//	# leads its own batch runs, with its own <t>. When another identity leads the batch, they run with that
++//	# identity's token instead, and the restore only points its own notes ref at the pushed notes commit:
++//	#   git update-ref refs/notes/promoter/<t>/promoter.history <pushed notes commit>
++//	git fetch origin +refs/notes/promoter.history:refs/notes/promoter/<t>/promoter.history
++//	git notes --ref=refs/notes/promoter/<t>/promoter.history add -f -m '<json>' <restoreSha>
++//	git push origin refs/notes/promoter/<t>/promoter.history:refs/notes/promoter.history
+ //	git push --force-with-lease=refs/heads/A:<activeTip> origin <restoreSha>:refs/heads/A
+ //
+ //	# dry SHA the restore keeps off active: RestoreBlockState on the restore commit (R).
+@@ -1746,7 +2001,7 @@ func (g *EnvironmentOperations) RestoreActiveBranch(ctx context.Context, activeB
+ 		return RestoreResult{}, fmt.Errorf("failed to prefetch history notes: %w", err)
+ 	}
+ 
+-	wantTree, err := g.restoreTree(ctx, TrackingRef(activeBranch), targetSha, activePath)
++	wantTree, err := g.restoreTree(ctx, g.TrackingRef(activeBranch), targetSha, activePath)
+ 	if err != nil {
+ 		return RestoreResult{}, err
+ 	}
+@@ -3064,15 +3319,17 @@ func (g *EnvironmentOperations) commitTree(ctx context.Context, tree string, par
+ // fast-forward and put back the commits that were removed.
+ //
+ // The branch is dropped from the remote snapshot and the local ref cache either way, so a later
+-// GetBranchSha re-probes instead of returning the pre-push tip. origin/<branch> stays at that
++// GetBranchSha re-probes instead of returning the pre-push tip. The tracking ref stays at that
+ // pre-push tip until the next fetch: this clone has no fetch refspec, and git push only advances
+-// a remote-tracking ref when one maps the destination.
++// a local ref when one maps the destination.
+ func (g *EnvironmentOperations) pushCommitWithLease(ctx context.Context, commitSha, branch, expectedTip string) error {
+ 	lease := "refs/heads/" + branch + ":" + expectedTip
+ 	refspec := commitSha + ":refs/heads/" + branch
++	start := time.Now()
+ 	_, stderr, err := g.runCmd(ctx, g.ClonePath(), "push", "--force-with-lease="+lease, "origin", refspec)
++	metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationPush, metrics.GitOperationResultFromError(err), time.Since(start))
+ 	g.forgetRemoteRef(branchRef(branch))
+-	g.forgetLocalRef(TrackingRef(branch))
++	g.forgetLocalRef(g.TrackingRef(branch))
+ 	if err != nil {
+ 		return fmt.Errorf("failed to push %s to %q: %w (stderr: %s)", commitSha, branch, err, stderr)
+ 	}
+diff --git a/internal/git/git_test.go b/internal/git/git_test.go
+index 938776c..b32e720 100644
+--- a/internal/git/git_test.go
++++ b/internal/git/git_test.go
+@@ -18,6 +18,8 @@ import (
+ 
+ 	"github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
+ 	"github.com/argoproj-labs/gitops-promoter/internal/git"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+ )
+ 
+ func TestGit(t *testing.T) {
+@@ -178,15 +180,15 @@ var _ = Describe("GetBranchSha", func() {
+ 
+ 		Expect(gitObjectPresent(clonePath, devSha)).To(BeFalse())
+ 		Expect(gitObjectPresent(clonePath, otherSha)).To(BeFalse())
+-		_, err = runGitCmd(clonePath, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/env/other")
++		_, err = runGitCmd(clonePath, "rev-parse", "--verify", "--quiet", ops.TrackingRef("env/other"))
+ 		Expect(err).To(HaveOccurred())
+ 
+ 		Expect(ops.FetchBranch(GinkgoT().Context(), "env/dev")).To(Succeed())
+ 
+ 		Expect(gitObjectPresent(clonePath, devSha)).To(BeTrue())
+-		Expect(strings.TrimSpace(mustGit(clonePath, "rev-parse", "refs/remotes/origin/env/dev"))).To(Equal(devSha))
++		Expect(strings.TrimSpace(mustGit(clonePath, "rev-parse", ops.TrackingRef("env/dev")))).To(Equal(devSha))
+ 		Expect(gitObjectPresent(clonePath, otherSha)).To(BeFalse())
+-		_, err = runGitCmd(clonePath, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/env/other")
++		_, err = runGitCmd(clonePath, "rev-parse", "--verify", "--quiet", ops.TrackingRef("env/other"))
+ 		Expect(err).To(HaveOccurred())
+ 	})
+ 
+@@ -432,9 +434,28 @@ var _ = Describe("GetBranchSha skip-fetch behavior", func() {
+ 		Expect(err).To(MatchError(ContainSubstring("couldn't find remote ref")))
+ 	})
+ 
++	It("counts git subprocesses per subcommand, with failures", func() {
++		ctx := GinkgoT().Context()
++		before := git.Stats()
++
++		_, err := g.GetBranchSha(ctx, branch, "")
++		Expect(err).NotTo(HaveOccurred())
++		_, err = g.GetBranchSha(ctx, "does-not-exist", "")
++		Expect(err).To(HaveOccurred())
++
++		after := git.Stats()
++		Expect(after["fetch"].Count - before["fetch"].Count).To(BeEquivalentTo(2))
++		Expect(after["fetch"].Failures - before["fetch"].Failures).To(BeEquivalentTo(1))
++		Expect(after["fetch"].Wall).To(BeNumerically(">", before["fetch"].Wall))
++		Expect(after["rev-parse"].Count).To(Equal(before["rev-parse"].Count), "the fetch reports the tip, so reading it needs no rev-parse")
++
++		// The same subprocesses are exported to the controller's metrics registry.
++		Expect(testutil.GatherAndCount(ctrlmetrics.Registry, "git_subprocesses_total")).To(BeNumerically(">", 0))
++	})
++
+ 	// git resolves origin/<branch> to a tag named origin/<branch> before the remote-tracking ref, and anyone
+-	// who can push a tag can create one. A branch is read by its full remote-tracking name, and fetches bring
+-	// no tags.
++	// who can push a tag can create one. A branch is read by the full name of its tracking ref (TrackingRef),
++	// and fetches bring no tags.
+ 	It("reads the branch tip, not a tag named origin/<branch>", func() {
+ 		ctx := GinkgoT().Context()
+ 		first := strings.TrimSpace(mustGit(workDir, "rev-parse", "HEAD"))
+@@ -449,7 +470,7 @@ var _ = Describe("GetBranchSha skip-fetch behavior", func() {
+ 		sha, err := g.GetBranchSha(ctx, branch, "")
+ 		Expect(err).NotTo(HaveOccurred())
+ 		Expect(sha).To(Equal(second))
+-		history, err := g.GetRevListFirstParent(ctx, git.TrackingRef(branch), 10)
++		history, err := g.GetRevListFirstParent(ctx, g.TrackingRef(branch), 10)
+ 		Expect(err).NotTo(HaveOccurred())
+ 		Expect(history).To(Equal([]string{second, first}))
+ 	})
+@@ -1474,7 +1495,7 @@ var _ = Describe("FindMatchingHydratorNote", func() {
+ 		Expect(g.MergeWithOursStrategy(GinkgoT().Context(), "proposed-next", "active")).To(Succeed())
+ 
+ 		Expect(g.FetchBranch(GinkgoT().Context(), "proposed-next")).To(Succeed())
+-		mergeSha, err := runGitCmd(clonePath, "rev-parse", "origin/proposed-next")
++		mergeSha, err := runGitCmd(clonePath, "rev-parse", g.TrackingRef("proposed-next"))
+ 		Expect(err).NotTo(HaveOccurred())
+ 		mergeSha = strings.TrimSpace(mergeSha)
+ 
+@@ -1518,7 +1539,7 @@ var _ = Describe("FindMatchingHydratorNote", func() {
+ 		clonePath := g.ClonePath()
+ 		Expect(g.FetchBranch(GinkgoT().Context(), "proposed-next")).To(Succeed())
+ 		Expect(g.FetchNotes(GinkgoT().Context())).To(Succeed())
+-		tipSha, err := runGitCmd(clonePath, "rev-parse", "origin/proposed-next")
++		tipSha, err := runGitCmd(clonePath, "rev-parse", g.TrackingRef("proposed-next"))
+ 		Expect(err).NotTo(HaveOccurred())
+ 		tipSha = strings.TrimSpace(tipSha)
+ 
+@@ -1610,3 +1631,20 @@ var _ = Describe("git HTTP header auth", func() {
+ 		Expect(headers).To(Receive(BeEmpty()))
+ 	})
+ })
++
++var _ = Describe("fetchedSha", func() {
++	const ref = "refs/promoter/0123/heads/main"
++	const oldSha = "8a96e3efa057e2f972c23f538007ba95a671fd7f"
++	const newSha = "1470cc51a7d061cb697cb9125ee10a2a37b4d832"
++	DescribeTable("reads the new commit of the requested ref from fetch --porcelain output",
++		func(stdout, want string) {
++			Expect(git.FetchedSha(stdout, ref)).To(Equal(want))
++		},
++		Entry("a new ref", "* 0000000000000000000000000000000000000000 "+newSha+" "+ref+"\n", newSha),
++		Entry("a fast-forward, whose flag is a space", "  "+oldSha+" "+newSha+" "+ref+"\n", newSha),
++		Entry("a forced update", "+ "+oldSha+" "+newSha+" "+ref+"\n", newSha),
++		Entry("an up-to-date ref", "= "+newSha+" "+newSha+" "+ref+"\n", newSha),
++		Entry("another ref only", "* 0000000000000000000000000000000000000000 "+newSha+" refs/promoter/other\n", ""),
++		Entry("no output", "", ""),
++	)
++})
+diff --git a/internal/git/history_notes.go b/internal/git/history_notes.go
+new file mode 100644
+index 0000000..6b60413
+--- /dev/null
++++ b/internal/git/history_notes.go
+@@ -0,0 +1,410 @@
++package git
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"maps"
++	"slices"
++	"strings"
++	"sync"
++	"time"
++
++	"k8s.io/apimachinery/pkg/util/wait"
++	"sigs.k8s.io/controller-runtime/pkg/log"
++
++	"github.com/argoproj-labs/gitops-promoter/internal/metrics"
++	"github.com/argoproj-labs/gitops-promoter/internal/utils/gitpaths"
++)
++
++// setHistoryNoteMaxAttempts bounds the fetch/add/push retry loop of a history-note batch. Writers in this
++// process share one batch at a time (see noteWriter), but the remote notes ref can still move under a writer
++// outside it; each retry re-fetches the ref and re-applies the batch's notes on top of the latest remote state.
++const setHistoryNoteMaxAttempts = 3
++
++// setHistoryNoteRetryBaseDelay is the base delay before each in-loop retry after a rejected notes push.
++// Actual sleep is Jitter(base*attempt, 1.0): ~50–100ms before attempt 2, ~100–200ms before attempt 3
++// (~150–300ms total sleep when all three push attempts are rejected).
++const setHistoryNoteRetryBaseDelay = 50 * time.Millisecond
++
++// historyNoteMaxWait bounds how long SetHistoryNote waits for the batch that carries its note to start. A
++// batch is one fetch, one notes add per note and one push, so a writer normally waits for the batch in
++// flight and then writes its own. It is a variable so tests can shorten it.
++var historyNoteMaxWait = 30 * time.Second
++
++// ErrHistoryNoteBusy is returned by SetHistoryNote when no batch took its note within historyNoteMaxWait,
++// because the batches of other identities writing to the same repository were still running. Nothing was
++// written for the note. The caller should try again later; a controller requeues.
++var ErrHistoryNoteBusy = errors.New("other history note writes to the same repository are still in progress")
++
++// historyNoteWriters holds one noteWriter per shared clone. Entries are never removed: there is one per
++// repository and SCM provider, like the clone registry.
++var historyNoteWriters = &noteWriters{writers: make(map[gitpaths.Key]*noteWriter)}
++
++type noteWriters struct {
++	writers map[gitpaths.Key]*noteWriter
++	mu      sync.Mutex
++}
++
++func (n *noteWriters) get(key gitpaths.Key) *noteWriter {
++	n.mu.Lock()
++	defer n.mu.Unlock()
++	w, ok := n.writers[key]
++	if !ok {
++		w = &noteWriter{}
++		n.writers[key] = w
++	}
++	return w
++}
++
++// noteWriter batches the history-note writes of every identity of one shared clone. Every identity pushes the
++// same remote notes ref, so concurrent pushes would reject each other. Instead, at most one batch is in flight.
++// A writer that arrives meanwhile queues its note. When the batch ends, the first queued writer takes every
++// note queued by then and writes them with one fetch and one push.
++type noteWriter struct {
++	// queue holds the notes no batch has taken yet, oldest first.
++	queue []*queuedNote
++	mu    sync.Mutex
++	// busy is set while a batch is in flight, and from the moment the next writer is chosen until it takes
++	// its batch.
++	busy bool
++}
++
++// queuedNote is one SetHistoryNote call waiting for its note to be written.
++type queuedNote struct {
++	// result receives the outcome once the batch that took the note ends. It is buffered, so a batch never
++	// waits for a writer that stopped waiting.
++	result chan noteResult
++	// turn is closed when this writer is chosen to write the next batch.
++	turn    chan struct{}
++	sha     string
++	payload string
++	// chosen records that turn was closed. Guarded by noteWriter.mu.
++	chosen bool
++}
++
++// noteResult is the outcome of one note's batch: the notes commit that was pushed, or why the note was not
++// written.
++type noteResult struct {
++	err      error
++	notesSha string
++}
++
++// enqueue queues n. When no batch is in flight, n's writer is chosen to write the next one at once.
++func (w *noteWriter) enqueue(n *queuedNote) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.queue = append(w.queue, n)
++	if !w.busy {
++		w.busy = true
++		w.chooseLocked(n)
++	}
++}
++
++// take removes and returns every queued note. The chosen writer calls it when it starts its batch.
++func (w *noteWriter) take() []*queuedNote {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	batch := w.queue
++	w.queue = nil
++	return batch
++}
++
++// handOff ends a batch: the first queued writer is chosen to write the next one, or the writer goes idle.
++func (w *noteWriter) handOff() {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.handOffLocked()
++}
++
++func (w *noteWriter) handOffLocked() {
++	if len(w.queue) == 0 {
++		w.busy = false
++		return
++	}
++	w.chooseLocked(w.queue[0])
++}
++
++func (w *noteWriter) chooseLocked(n *queuedNote) {
++	n.chosen = true
++	close(n.turn)
++}
++
++// withdraw takes n off the queue for a writer that stops waiting. It returns false when a batch has already
++// taken n, so its result is still to come. A chosen writer that withdraws hands its turn on.
++func (w *noteWriter) withdraw(n *queuedNote) bool {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	i := slices.Index(w.queue, n)
++	if i < 0 {
++		return false
++	}
++	w.queue = slices.Delete(w.queue, i, i+1)
++	if n.chosen {
++		w.handOffLocked()
++	}
++	return true
++}
++
++// SetHistoryNote attaches (or overwrites) the promotion-history note on the given commit SHA and pushes
++// PromoterHistoryNotesRef to origin. The payload is JSON-encoded; GetHistoryNote is the reader.
++//
++// Every identity of the repository pushes the same remote notes ref, so the identities in this process write
++// their notes in batches: while one batch is in flight, a writer waits, and then one of the waiting writers
++// writes every waiting note with one fetch and one push. A writer therefore waits for at most the batch in
++// flight and its own. If no batch takes the note within historyNoteMaxWait, SetHistoryNote gives up without
++// writing it and returns an error wrapping ErrHistoryNoteBusy. A push can still be rejected because a writer
++// outside the process moved the ref; it is retried on top of the new remote state.
++//
++// Once the note is pushed, this identity's copy of the notes ref is the pushed notes commit, so
++// GetHistoryNote reads the note without another fetch. SetHistoryNote returns nil once the note is pushed,
++// even if moving that ref fails; the failure is logged and the next read fetches the notes ref instead.
++//
++// Writes only the notes ref and its objects; never mutates the clone's index/worktree/HEAD.
++func (g *EnvironmentOperations) SetHistoryNote(ctx context.Context, sha string, payload map[string][]string) error {
++	return g.SetHistoryNotes(ctx, map[string]map[string][]string{sha: payload})
++}
++
++// SetHistoryNotes is SetHistoryNote for several commits at once. The notes are queued together, so they
++// always travel in the same batch: one fetch and one push. It returns the first note's error, if any.
++//
++// (Combined perf branch: the restore branch's multi-note writer, used by BackfillRestoreNotes, ported onto
++// the batched writer of the shared-clone change.)
++func (g *EnvironmentOperations) SetHistoryNotes(ctx context.Context, payloads map[string]map[string][]string) error {
++	if len(payloads) == 0 {
++		return nil
++	}
++	gitPath := g.ClonePath()
++	if gitPath == "" {
++		return fmt.Errorf("no repo path found for repo %q", g.gitRepo.Name)
++	}
++
++	shas := slices.Sorted(maps.Keys(payloads))
++	notes := make([]*queuedNote, len(shas))
++	for i, sha := range shas {
++		payloadJSON, err := json.Marshal(payloads[sha])
++		if err != nil {
++			return fmt.Errorf("failed to marshal history note payload for sha %q: %w", sha, err)
++		}
++		notes[i] = &queuedNote{sha: sha, payload: string(payloadJSON), result: make(chan noteResult, 1), turn: make(chan struct{})}
++	}
++	label := shas[0]
++	if len(shas) > 1 {
++		label = fmt.Sprintf("%s and %d more", shas[0], len(shas)-1)
++	}
++
++	w := historyNoteWriters.get(g.cloneKey())
++	w.enqueueAll(notes)
++	head := notes[0]
++	// results[i] is filled once notes[i]'s batch reports.
++	results := make([]*noteResult, len(notes))
++
++	timer := time.NewTimer(historyNoteMaxWait)
++	defer timer.Stop()
++	select {
++	case <-head.turn:
++		// Chosen while the notes were still queued, so the batch this writer writes carries all of them.
++		g.writeHistoryNoteBatch(ctx, w.take(), head)
++		w.handOff()
++	case res := <-head.result:
++		// Another identity's batch carried them.
++		results[0] = &res
++	case <-timer.C:
++		if w.withdrawAll(notes) {
++			return fmt.Errorf("history note for sha %q not written within %s: %w", label, historyNoteMaxWait, ErrHistoryNoteBusy)
++		}
++	case <-ctx.Done():
++		if w.withdrawAll(notes) {
++			return fmt.Errorf("history note for sha %q not written: %w", label, ctx.Err())
++		}
++	}
++	// The notes were queued together and every batch takes the whole queue, so one batch carries all of
++	// them and every result is on its way.
++	var firstErr error
++	var notesSha string
++	for i, n := range notes {
++		if results[i] == nil {
++			select {
++			case res := <-n.result:
++				results[i] = &res
++			case <-ctx.Done():
++				return fmt.Errorf("history note for sha %q: %w", label, ctx.Err())
++			}
++		}
++		if results[i].err != nil && firstErr == nil {
++			firstErr = results[i].err
++		}
++		if results[i].notesSha != "" {
++			notesSha = results[i].notesSha
++		}
++	}
++	if firstErr != nil {
++		return firstErr
++	}
++
++	g.forgetRemoteRef(PromoterHistoryNotesRef)
++	// The pushed notes commit can carry other identities' notes too, and LoadHistoryNotes may have cached the
++	// previous text of any of them. Drop the whole cache so a later GetHistoryNote reads the pushed notes.
++	clear(g.historyNotes)
++	// The notes are on the remote, so the write succeeded even if this identity's copy of the notes ref cannot
++	// be moved to it; the next read fetches the notes ref because the remote tip differs from it.
++	if err := g.adoptNotesCommit(ctx, notesSha); err != nil {
++		log.FromContext(ctx).Error(err, "History notes pushed, but this identity's notes ref was not moved to it", "sha", label)
++	}
++	return nil
++}
++
++// enqueueAll queues notes together, in order, so a batch takes all of them or none. When no batch is in
++// flight, the first note's writer is chosen at once.
++func (w *noteWriter) enqueueAll(notes []*queuedNote) {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	w.queue = append(w.queue, notes...)
++	if !w.busy {
++		w.busy = true
++		w.chooseLocked(notes[0])
++	}
++}
++
++// withdrawAll takes notes off the queue for a writer that stops waiting. It returns false when a batch has
++// already taken them, so their results are still to come. A chosen writer that withdraws hands its turn on.
++func (w *noteWriter) withdrawAll(notes []*queuedNote) bool {
++	w.mu.Lock()
++	defer w.mu.Unlock()
++	if !slices.Contains(w.queue, notes[0]) {
++		return false
++	}
++	w.queue = slices.DeleteFunc(w.queue, func(q *queuedNote) bool { return slices.Contains(notes, q) })
++	if notes[0].chosen {
++		w.handOffLocked()
++	}
++	return true
++}
++
++// adoptNotesCommit points this identity's copy of PromoterHistoryNotesRef at notesSha, the notes commit a
++// batch pushed. The commit was made in this clone on top of fetched notes, so all its objects are present. For
++// the identity that wrote the batch the ref is there already.
++func (g *EnvironmentOperations) adoptNotesCommit(ctx context.Context, notesSha string) error {
++	if notesSha == "" {
++		return nil
++	}
++	localRef := g.localNotesRef(PromoterHistoryNotesRef)
++	// Only this identity moves its own refs, so the cached value can be trusted here.
++	local, err := g.localRefShas(ctx, localRef)
++	if err != nil {
++		return err
++	}
++	if local[localRef] != notesSha {
++		_, stderr, err := g.runCmd(ctx, g.ClonePath(), "update-ref", localRef, notesSha)
++		g.forgetLocalRef(localRef)
++		if err != nil {
++			return fmt.Errorf("failed to update %q to the pushed notes commit %q: %w (stderr: %s)", localRef, notesSha, err, stderr)
++		}
++	}
++	// Other identities see notesSha as the remote tip next, and can take it from this ref instead of fetching.
++	rememberTip(g.ClonePath(), localRef, notesSha)
++	return nil
++}
++
++// writeHistoryNoteBatch writes every note of batch with one fetch and one push, through this identity's copy of
++// the notes ref, and sends each note its outcome. A note that git cannot add fails alone; the rest are still
++// pushed. own is the note of the writer running the batch.
++//
++// The batch runs under that writer's ctx. When ctx ends first, the other writers' notes were not written for a
++// reason that is not theirs, so they get ErrHistoryNoteBusy: their callers try again later instead of failing.
++func (g *EnvironmentOperations) writeHistoryNoteBatch(ctx context.Context, batch []*queuedNote, own *queuedNote) {
++	addErrs := make([]error, len(batch))
++	notesSha, err := g.pushHistoryNotes(ctx, batch, addErrs)
++	for i, n := range batch {
++		switch {
++		case addErrs[i] != nil:
++			n.result <- noteResult{err: addErrs[i]}
++		case err != nil && n != own && ctx.Err() != nil:
++			n.result <- noteResult{err: fmt.Errorf("history note for sha %q: the batch carrying it stopped: %w: %w", n.sha, ErrHistoryNoteBusy, err)}
++		case err != nil:
++			n.result <- noteResult{err: err}
++		default:
++			n.result <- noteResult{notesSha: notesSha}
++		}
++	}
++}
++
++// pushHistoryNotes adds the notes of batch to this identity's copy of the notes ref, on top of the remote's,
++// and pushes it. It returns the pushed notes commit. A note git cannot add gets its error in addErrs and is
++// left out. A rejected push is retried on top of the new remote state.
++func (g *EnvironmentOperations) pushHistoryNotes(ctx context.Context, batch []*queuedNote, addErrs []error) (string, error) {
++	logger := log.FromContext(ctx)
++	gitPath := g.ClonePath()
++	localRef := g.localNotesRef(PromoterHistoryNotesRef)
++
++	var lastErr error
++	for attempt := 1; attempt <= setHistoryNoteMaxAttempts; attempt++ {
++		// Force-fetch deliberately discards any local note state so the adds below re-apply on top of the
++		// latest remote state.
++		if _, err := g.fetchNotesRef(ctx, PromoterHistoryNotesRef); err != nil {
++			return "", err
++		}
++
++		added := 0
++		for i, n := range batch {
++			if addErrs[i] != nil {
++				continue
++			}
++			// -f overwrites an existing note, which keeps retried reconciles idempotent.
++			_, stderr, err := g.runCmd(ctx, gitPath, "notes", "--ref="+localRef, "add", "-f", "-m", n.payload, n.sha)
++			delete(g.historyNotes, strings.ToLower(n.sha))
++			if err != nil {
++				logger.Error(err, "Failed to add history note", "sha", n.sha, "stderr", stderr)
++				addErrs[i] = fmt.Errorf("failed to add history note for sha %q: %w", n.sha, err)
++				continue
++			}
++			added++
++		}
++		g.forgetLocalRef(localRef)
++		if added == 0 {
++			return "", nil
++		}
++
++		start := time.Now()
++		_, stderr, err := g.runCmd(ctx, gitPath, "push", "origin", localRef+":"+PromoterHistoryNotesRef)
++		metrics.RecordGitOperation(g.gitRepo, metrics.GitOperationPushNotes, metrics.GitOperationResultFromError(err), time.Since(start))
++		if err == nil {
++			g.forgetRemoteRef(PromoterHistoryNotesRef)
++			logger.V(4).Info("Pushed history notes", "notes", added, "attempt", attempt)
++			// The notes are on the remote, so a failure to read the pushed commit back must not fail the batch.
++			// Without it the other identities in the batch keep their notes refs, and fetch on their next read.
++			local, err := g.localRefShas(ctx, localRef)
++			if err != nil {
++				logger.Error(err, "History notes pushed, but the pushed notes commit could not be read", "ref", localRef)
++				return "", nil
++			}
++			return local[localRef], nil
++		}
++
++		lastErr = fmt.Errorf("failed to push history notes: %w", err)
++		if !isRetryableHistoryNotePushStderr(stderr) {
++			logger.Error(err, "Failed to push history notes", "stderr", stderr)
++			return "", lastErr
++		}
++		logger.V(4).Info("History notes push rejected, retrying", "attempt", attempt, "stderr", stderr)
++		if attempt < setHistoryNoteMaxAttempts {
++			delay := wait.Jitter(time.Duration(attempt)*setHistoryNoteRetryBaseDelay, 1.0)
++			select {
++			case <-ctx.Done():
++				return "", fmt.Errorf("failed to push history notes: %w", ctx.Err())
++			case <-time.After(delay):
++			}
++		}
++	}
++
++	return "", fmt.Errorf("failed to push history notes after %d attempts: %w", setHistoryNoteMaxAttempts, lastErr)
++}
++
++func isRetryableHistoryNotePushStderr(stderr string) bool {
++	return strings.Contains(stderr, "non-fast-forward") ||
++		strings.Contains(stderr, "fetch first") ||
++		strings.Contains(stderr, "[rejected]") ||
++		strings.Contains(stderr, "cannot lock ref") ||
++		strings.Contains(stderr, "remote rejected")
++}
+diff --git a/internal/git/notes_test.go b/internal/git/notes_test.go
+index 06393e3..4d9c722 100644
+--- a/internal/git/notes_test.go
++++ b/internal/git/notes_test.go
+@@ -268,7 +268,7 @@ var _ = Describe("Promotion history notes", func() {
+ 		Expect(g.LoadHistoryNotes(ctx, shaOne, strings.ToUpper(shaTwo), shaOne)).To(Succeed())
+ 
+ 		By("deleting the local notes ref so only the cache can answer")
+-		_, err = runGitCmd(g.ClonePath(), "update-ref", "-d", git.PromoterHistoryNotesRef)
++		_, err = runGitCmd(g.ClonePath(), "update-ref", "-d", g.LocalNotesRef(git.PromoterHistoryNotesRef))
+ 		Expect(err).NotTo(HaveOccurred())
+ 		got, err := g.GetHistoryNote(ctx, shaOne)
+ 		Expect(err).NotTo(HaveOccurred())
+diff --git a/internal/git/restore_test.go b/internal/git/restore_test.go
+index d96d534..8fbf909 100644
+--- a/internal/git/restore_test.go
++++ b/internal/git/restore_test.go
+@@ -34,7 +34,8 @@ var _ = Describe("RestoreActiveBranch", func() {
+ 		GinkgoHelper()
+ 		g := git.NewEnvironmentOperations(repo, &fakeGitProvider{tempDirPath: tempRepoDir}, "default/restore-"+strings.TrimSpace(mustGit(workDir, "rev-parse", "HEAD")))
+ 		Expect(g.CloneRepo(GinkgoT().Context())).To(Succeed())
+-		DeferCleanup(func() { _ = g.RemoveClone() })
++		// ReleaseRefs leaves the shared clone in place, so remove it once the spec is done.
++		DeferCleanup(func() { Expect(g.RemoveClone()).To(Succeed()) })
+ 		return g
+ 	}
+ 
+@@ -274,6 +275,27 @@ var _ = Describe("RestoreActiveBranch", func() {
+ 		Expect(strings.TrimSpace(mustGit(tempRepoDir, "rev-parse", "refs/heads/environment/development"))).To(Equal(v1))
+ 	})
+ 
++	It("pushes nothing when its history note cannot be written in time", func() {
++		DeferCleanup(git.SetHistoryNoteMaxWait(50 * time.Millisecond))
++		v1 := commitFile("version.txt", "v1\n", "version v1")
++		v2 := commitFile("version.txt", "v2\n", "version v2")
++		mustGit(workDir, "branch", "-M", "environment/development")
++		mustGit(workDir, "push", "-u", "origin", "environment/development")
++
++		g := newOps()
++		other := git.NewEnvironmentOperations(repo, &fakeGitProvider{tempDirPath: tempRepoDir}, "ChangeTransferPolicy/default/other")
++		release := holdNoteWriter(other, nil)
++		_, err := g.RestoreActiveBranch(GinkgoT().Context(), "environment/development", "", v1)
++		Expect(err).To(MatchError(git.ErrHistoryNoteBusy))
++		Expect(strings.TrimSpace(mustGit(tempRepoDir, "rev-parse", "refs/heads/environment/development"))).To(Equal(v2))
++		Expect(mustGit(tempRepoDir, "for-each-ref", git.PromoterHistoryNotesRef)).To(BeEmpty())
++
++		release()
++		restored, err := g.RestoreActiveBranch(GinkgoT().Context(), "environment/development", "", v1)
++		Expect(err).NotTo(HaveOccurred())
++		Expect(strings.TrimSpace(mustGit(tempRepoDir, "rev-parse", "refs/heads/environment/development"))).To(Equal(restored.ActiveSha))
++	})
++
+ 	It("writes nothing and blocks nothing when the active tree already matches an older target", func() {
+ 		Expect(os.WriteFile(filepath.Join(workDir, "hydrator.metadata"), []byte(`{"drySha":"5555555555555555555555555555555555555555"}`), 0o644)).To(Succeed())
+ 		mustGit(workDir, "add", "hydrator.metadata")
+@@ -295,22 +317,31 @@ var _ = Describe("RestoreActiveBranch", func() {
+ 		Expect(again).To(Equal(restored))
+ 	})
+ 
+-	It("removes the clone and forgets it", func() {
++	It("releases its refs and leaves the shared clone to other identities", func() {
+ 		commitFile("version.txt", "v1\n", "version v1")
+ 		mustGit(workDir, "branch", "-M", "environment/development")
+ 		mustGit(workDir, "push", "-u", "origin", "environment/development")
+ 
+ 		g := newOps()
++		ctx := GinkgoT().Context()
++		sha, err := g.GetBranchSha(ctx, "environment/development", "")
++		Expect(err).NotTo(HaveOccurred())
++		Expect(g.FetchNotes(ctx)).To(Succeed())
+ 		path := g.ClonePath()
+ 		Expect(path).NotTo(BeEmpty())
+-
+-		Expect(g.RemoveClone()).To(Succeed())
+-		Expect(g.ClonePath()).To(BeEmpty())
+-		_, err := os.Stat(path)
+-		Expect(os.IsNotExist(err)).To(BeTrue())
+-
+-		// A second call has nothing to remove.
+-		Expect(g.RemoveClone()).To(Succeed())
++		Expect(strings.TrimSpace(mustGit(path, "for-each-ref"))).NotTo(BeEmpty())
++		indexedRef, indexed := git.KnownTipRef(path, sha)
++		Expect(indexed).To(BeTrue())
++		Expect(indexedRef).To(Equal(g.TrackingRef("environment/development")))
++
++		Expect(g.ReleaseRefs(ctx)).To(Succeed())
++		Expect(g.ClonePath()).To(Equal(path))
++		Expect(strings.TrimSpace(mustGit(path, "for-each-ref"))).To(BeEmpty())
++		_, indexed = git.KnownTipRef(path, sha)
++		Expect(indexed).To(BeFalse(), "the tip index still names a released ref")
++
++		// A second call has nothing to release.
++		Expect(g.ReleaseRefs(ctx)).To(Succeed())
+ 	})
+ 
+ 	It("returns an error when the target is not a commit", func() {
+diff --git a/internal/git/shared_tips.go b/internal/git/shared_tips.go
+new file mode 100644
+index 0000000..d108085
+--- /dev/null
++++ b/internal/git/shared_tips.go
+@@ -0,0 +1,148 @@
++package git
++
++import (
++	"context"
++	"fmt"
++	"sync"
++)
++
++// Identities of one repository share its clone (see the package documentation), so a commit one identity
++// fetched is often the tip another identity is about to fetch. Two process-wide structures let the second
++// identity reuse it without asking git:
++//
++//   - The tip index remembers, per clone, a ref this process last saw pointing at each commit. adoptLocalTip
++//     looks a tip up there instead of listing the clone's refs, so a miss costs no git command and a hit costs
++//     one update-ref transaction.
++//   - In-flight fetches let one identity at a time fetch a given tip of a ref into a clone. An identity that
++//     needs the same tip while that fetch runs waits for it and then reuses the tip, instead of fetching it a
++//     second time.
++//
++// Both are hints. adoptLocalTip verifies the indexed ref in the same transaction that moves the identity's
++// ref, so an entry that has gone stale (the ref moved or was deleted, the clone was removed, or another
++// process wrote to it) costs a fetch, never a wrong ref. The index starts empty when the process starts: the
++// first identity to read a tip after a restart fetches it, or records it when its own ref already points
++// there.
++
++// cloneTips is the tip index of one clone: at most one indexed commit per ref, so the index never holds more
++// entries than the clone has refs.
++type cloneTips struct {
++	bySha map[string]string // commit SHA -> ref last seen pointing at it
++	byRef map[string]string // ref -> commit SHA it is indexed under
++}
++
++var (
++	tipIndexMu sync.Mutex
++	tipIndex   = map[string]*cloneTips{} // clone path -> tips
++)
++
++// rememberTip records that ref points at sha in the clone at clonePath.
++func rememberTip(clonePath, ref, sha string) {
++	if clonePath == "" || ref == "" || sha == "" {
++		return
++	}
++	tipIndexMu.Lock()
++	defer tipIndexMu.Unlock()
++	tips := tipIndex[clonePath]
++	if tips == nil {
++		tips = &cloneTips{bySha: map[string]string{}, byRef: map[string]string{}}
++		tipIndex[clonePath] = tips
++	}
++	if old, ok := tips.byRef[ref]; ok && tips.bySha[old] == ref {
++		delete(tips.bySha, old)
++	}
++	if other, ok := tips.bySha[sha]; ok && other != ref {
++		delete(tips.byRef, other)
++	}
++	tips.bySha[sha] = ref
++	tips.byRef[ref] = sha
++}
++
++// knownTipRef returns the ref last seen pointing at sha in the clone at clonePath.
++func knownTipRef(clonePath, sha string) (string, bool) {
++	tipIndexMu.Lock()
++	defer tipIndexMu.Unlock()
++	tips := tipIndex[clonePath]
++	if tips == nil {
++		return "", false
++	}
++	ref, ok := tips.bySha[sha]
++	return ref, ok
++}
++
++// forgetTip drops the entry for sha when it still names ref.
++func forgetTip(clonePath, ref, sha string) {
++	tipIndexMu.Lock()
++	defer tipIndexMu.Unlock()
++	tips := tipIndex[clonePath]
++	if tips == nil || tips.bySha[sha] != ref {
++		return
++	}
++	delete(tips.bySha, sha)
++	delete(tips.byRef, ref)
++}
++
++// forgetRefTip drops the entry for ref, for a ref that was deleted. An entry another ref has since taken for
++// the same commit is kept.
++func forgetRefTip(clonePath, ref string) {
++	tipIndexMu.Lock()
++	defer tipIndexMu.Unlock()
++	tips := tipIndex[clonePath]
++	if tips == nil {
++		return
++	}
++	sha, ok := tips.byRef[ref]
++	if !ok {
++		return
++	}
++	delete(tips.byRef, ref)
++	if tips.bySha[sha] == ref {
++		delete(tips.bySha, sha)
++	}
++}
++
++// forgetCloneTips drops the tip index of the clone at clonePath, for a clone that is being removed.
++func forgetCloneTips(clonePath string) {
++	tipIndexMu.Lock()
++	defer tipIndexMu.Unlock()
++	delete(tipIndex, clonePath)
++}
++
++type tipFetchKey struct {
++	clonePath, ref, sha string
++}
++
++var (
++	tipFetchesMu sync.Mutex
++	// tipFetches holds a channel per tip being fetched; it is closed when that fetch's caller is done.
++	tipFetches = map[tipFetchKey]chan struct{}{}
++)
++
++// awaitTipFetch makes the caller the only fetcher of sha for ref (a branch or notes ref on the remote) in the
++// clone at clonePath, or waits until the identity that is fetching it is done. The caller must call the
++// returned function once it has fetched or reused the tip, or given up; for a caller that waited, it does
++// nothing. After waiting, the caller should look for the tip with adoptLocalTip before fetching: the fetch it
++// waited for has usually indexed it. It returns ctx's error if ctx ends while waiting.
++func awaitTipFetch(ctx context.Context, clonePath, ref, sha string) (func(), error) {
++	key := tipFetchKey{clonePath: clonePath, ref: ref, sha: sha}
++	tipFetchesMu.Lock()
++	inFlight, waiting := tipFetches[key]
++	if !waiting {
++		inFlight = make(chan struct{})
++		tipFetches[key] = inFlight
++	}
++	tipFetchesMu.Unlock()
++	if waiting {
++		select {
++		case <-inFlight:
++			return func() {}, nil
++		case <-ctx.Done():
++			return nil, fmt.Errorf("stopped waiting for another fetch of %s at %s: %w", ref, sha, ctx.Err())
++		}
++	}
++	return func() {
++		tipFetchesMu.Lock()
++		delete(tipFetches, key)
++		tipFetchesMu.Unlock()
++		close(inFlight)
++	}, nil
++}
+diff --git a/internal/git/stats.go b/internal/git/stats.go
+new file mode 100644
+index 0000000..7d4c980
+--- /dev/null
++++ b/internal/git/stats.go
+@@ -0,0 +1,73 @@
++package git
++
++import (
++	"os"
++	"sync"
++	"time"
++
++	"github.com/argoproj-labs/gitops-promoter/internal/metrics"
++)
++
++// CommandStat aggregates the git subprocesses this process ran for one git subcommand (the first git argument, for
++// example "fetch" or "cat-file").
++type CommandStat struct {
++	// Count is the number of subprocesses started.
++	Count int64
++	// Failures is the number of subprocesses that failed to start or exited non-zero.
++	Failures int64
++	// Wall is the total time from start to exit.
++	Wall time.Duration
++	// User and System are the total CPU time of the subprocesses, including the helpers each one started and waited
++	// for (for example git-remote-https and index-pack under git fetch).
++	User   time.Duration
++	System time.Duration
++}
++
++type commandStatSet struct {
++	stats map[string]*CommandStat
++	mu    sync.Mutex
++}
++
++var commandStats = &commandStatSet{stats: map[string]*CommandStat{}}
++
++func (s *commandStatSet) record(subcommand string, wall time.Duration, state *os.ProcessState, failed bool) {
++	var user, system time.Duration
++	if state != nil {
++		user, system = state.UserTime(), state.SystemTime()
++	}
++	result := metrics.GitOperationResultSuccess
++	if failed {
++		result = metrics.GitOperationResultFailure
++	}
++	metrics.RecordGitSubprocess(subcommand, result, wall, user, system)
++
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	st, ok := s.stats[subcommand]
++	if !ok {
++		st = &CommandStat{}
++		s.stats[subcommand] = st
++	}
++	st.Count++
++	if failed {
++		st.Failures++
++	}
++	st.Wall += wall
++	st.User += user
++	st.System += system
++}
++
++// Stats returns cumulative counts, wall time and CPU time of the git subprocesses this process has run, keyed by git
++// subcommand. The same values are exported as the git_subprocess* Prometheus metrics; Stats lets tests read them
++// without a metrics registry. The values only grow; callers measuring an interval take two snapshots and subtract.
++//
++// Stats is concurrency-safe.
++func Stats() map[string]CommandStat {
++	commandStats.mu.Lock()
++	defer commandStats.mu.Unlock()
++	out := make(map[string]CommandStat, len(commandStats.stats))
++	for k, v := range commandStats.stats {
++		out[k] = *v
++	}
++	return out
++}
+diff --git a/internal/metrics/git_subprocess_metrics_test.go b/internal/metrics/git_subprocess_metrics_test.go
+new file mode 100644
+index 0000000..bcc114b
+--- /dev/null
++++ b/internal/metrics/git_subprocess_metrics_test.go
+@@ -0,0 +1,23 @@
++package metrics
++
++import (
++	"time"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++)
++
++var _ = Describe("RecordGitSubprocess", func() {
++	It("counts subprocesses by result and adds their wall and CPU seconds", func() {
++		const sub = "record-git-subprocess-test"
++		RecordGitSubprocess(sub, GitOperationResultSuccess, 2*time.Second, 300*time.Millisecond, 100*time.Millisecond)
++		RecordGitSubprocess(sub, GitOperationResultFailure, time.Second, 0, 0)
++
++		Expect(testutil.ToFloat64(gitSubprocessesTotal.WithLabelValues(sub, "success"))).To(Equal(1.0))
++		Expect(testutil.ToFloat64(gitSubprocessesTotal.WithLabelValues(sub, "failure"))).To(Equal(1.0))
++		Expect(testutil.ToFloat64(gitSubprocessSecondsTotal.WithLabelValues(sub))).To(Equal(3.0))
++		Expect(testutil.ToFloat64(gitSubprocessCPUSecondsTotal.WithLabelValues(sub, "user"))).To(BeNumerically("~", 0.3, 1e-9))
++		Expect(testutil.ToFloat64(gitSubprocessCPUSecondsTotal.WithLabelValues(sub, "system"))).To(BeNumerically("~", 0.1, 1e-9))
++	})
++})
+diff --git a/internal/metrics/metrics.go b/internal/metrics/metrics.go
+index f6c532e..799eb54 100644
+--- a/internal/metrics/metrics.go
++++ b/internal/metrics/metrics.go
+@@ -254,6 +254,32 @@ var (
+ 		},
+ 	)
+ 
++	// Git subprocess metrics. They are labeled by git subcommand only, not by repository, so their
++	// series count is bounded by the subcommands the controller runs.
++	gitSubprocessesTotal = prometheus.NewCounterVec(
++		prometheus.CounterOpts{
++			Name: "git_subprocesses_total",
++			Help: "A counter of git subprocesses run by the controller, by git subcommand and result.",
++		},
++		[]string{"subcommand", "result"},
++	)
++
++	gitSubprocessSecondsTotal = prometheus.NewCounterVec(
++		prometheus.CounterOpts{
++			Name: "git_subprocess_seconds_total",
++			Help: "Total wall-clock seconds git subprocesses ran, by git subcommand.",
++		},
++		[]string{"subcommand"},
++	)
++
++	gitSubprocessCPUSecondsTotal = prometheus.NewCounterVec(
++		prometheus.CounterOpts{
++			Name: "git_subprocess_cpu_seconds_total",
++			Help: "Total CPU seconds used by git subprocesses and the helpers they waited for, by git subcommand and CPU mode.",
++		},
++		[]string{"subcommand", "mode"},
++	)
++
+ 	// If you add metrics here, document them in docs/monitoring/metrics.md.
+ )
+ 
+@@ -273,6 +299,9 @@ func init() {
+ 		webRequestCommitStatusHTTPRequestDurationSeconds,
+ 		FinalizerDependentCount,
+ 		ApplicationWatchEventsHandled,
++		gitSubprocessesTotal,
++		gitSubprocessSecondsTotal,
++		gitSubprocessCPUSecondsTotal,
+ 	)
+ }
+ 
+@@ -395,6 +424,15 @@ func RecordSCMCall[O ~string](ctx context.Context, scope v1alpha1.SCMCallScope,
+ 	}
+ }
+ 
++// RecordGitSubprocess records one git subprocess: its count and result, its wall-clock time, and the user and
++// system CPU time of it and the helpers it waited for. A subprocess that failed to start has no CPU time.
++func RecordGitSubprocess(subcommand string, result GitOperationResult, wall, user, system time.Duration) {
++	gitSubprocessesTotal.WithLabelValues(subcommand, string(result)).Inc()
++	gitSubprocessSecondsTotal.WithLabelValues(subcommand).Add(wall.Seconds())
++	gitSubprocessCPUSecondsTotal.WithLabelValues(subcommand, "user").Add(user.Seconds())
++	gitSubprocessCPUSecondsTotal.WithLabelValues(subcommand, "system").Add(system.Seconds())
++}
++
+ // RecordWebhookCall records the duration of webhook processing.
+ func RecordWebhookCall(ctpFound bool, responseCode int, duration time.Duration) {
+ 	labels := prometheus.Labels{
+diff --git a/internal/utils/gitpaths/gitpaths.go b/internal/utils/gitpaths/gitpaths.go
+index bda448c..02d29be 100644
+--- a/internal/utils/gitpaths/gitpaths.go
++++ b/internal/utils/gitpaths/gitpaths.go
+@@ -1,50 +1,91 @@
++// Package gitpaths is the process-wide registry of on-disk git repositories.
++//
++// There is one repository per Key. Every caller that works with the same repository through the same
++// SCM provider shares it: the git package gives each caller its own refs inside it.
+ package gitpaths
+ 
+ import (
+ 	"sync"
++	"sync/atomic"
+ )
+ 
+-// Key uniquely identifies an on-disk clone. It is a struct rather than a concatenated string so that
+-// distinct field combinations can never collide (e.g. {RepoURL: "ab", Identity: "c"} vs
+-// {RepoURL: "a", Identity: "bc"} would both yield "abc" as a string key).
++// Key identifies an on-disk repository: a repository URL as seen through one SCM provider. It is a
++// struct rather than a concatenated string so that distinct field combinations can never collide.
++//
++// The provider is part of the key so that two tenants who register the same URL through different
++// providers, and so different credentials, never read objects the other one fetched.
+ type Key struct {
+ 	// RepoURL is the HTTPS URL of the repository.
+ 	RepoURL string
+-	// Identity is an opaque, caller-supplied identifier that scopes the clone to a single logical owner, so that
+-	// distinct identities map to distinct clones.
+-	Identity string
++	// ProviderKind is the kind of the SCM provider the repository is reached through, for example
++	// ScmProvider or ClusterScmProvider.
++	ProviderKind string
++	// ProviderNamespace is the SCM provider's namespace, or "" for a cluster-scoped provider.
++	ProviderNamespace string
++	// ProviderName is the SCM provider's name.
++	ProviderName string
++}
++
++// entry holds one repository's path. mu serializes its creation; path is read without the lock.
++type entry struct {
++	path atomic.Pointer[string]
++	mu   sync.Mutex
+ }
+ 
+ var storage sync.Map
+ 
+-// Get retrieves the path associated with the given key from the storage.
++// Get returns the path of the repository for key, or "" if none has been created.
+ func Get(key Key) string {
+-	path, ok := storage.Load(key)
++	e, ok := storage.Load(key)
+ 	if !ok {
+ 		return ""
+ 	}
+-	//nolint:forcetypeassert // sync.Map stores string values, type is guaranteed
+-	return path.(string)
++	//nolint:forcetypeassert // storage only holds *entry values
++	if p := e.(*entry).path.Load(); p != nil {
++		return *p
++	}
++	return ""
++}
++
++// GetOrCreate returns the path of the repository for key, calling create to make it if there is none.
++// Concurrent calls for the same key run create once; the others wait for it and return its path. When
++// create fails, nothing is recorded, its error is returned, and the next call tries again. Calls for
++// different keys do not wait for each other.
++func GetOrCreate(key Key, create func() (string, error)) (string, error) {
++	if p := Get(key); p != "" {
++		return p, nil
++	}
++	v, _ := storage.LoadOrStore(key, &entry{})
++	//nolint:forcetypeassert // storage only holds *entry values
++	e := v.(*entry)
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	if p := e.path.Load(); p != nil {
++		return *p, nil
++	}
++	p, err := create()
++	if err != nil {
++		return "", err
++	}
++	e.path.Store(&p)
++	return p, nil
+ }
+ 
+-// GetValues returns all paths stored in the storage.
++// GetValues returns the paths of every repository created so far.
+ func GetValues() []string {
+ 	var values []string
+-	storage.Range(func(key, path any) bool {
+-		//nolint:forcetypeassert // sync.Map stores string values, type is guaranteed
+-		values = append(values, path.(string))
++	storage.Range(func(_, v any) bool {
++		//nolint:forcetypeassert // storage only holds *entry values
++		if p := v.(*entry).path.Load(); p != nil {
++			values = append(values, *p)
++		}
+ 		return true
+ 	})
+ 	return values
+ }
+ 
+-// Set stores a path for the given key.
+-func Set(key Key, path string) {
+-	storage.Store(key, path)
+-}
+-
+-// Delete removes the path associated with the given key from the storage. It does not touch the
+-// directory on disk.
++// Delete forgets the repository for key, so a later GetOrCreate creates a new one. It does not touch
++// the directory on disk.
+ func Delete(key Key) {
+ 	storage.Delete(key)
+ }
+diff --git a/internal/utils/gitpaths/gitpaths_test.go b/internal/utils/gitpaths/gitpaths_test.go
+new file mode 100644
+index 0000000..1e06c3e
+--- /dev/null
++++ b/internal/utils/gitpaths/gitpaths_test.go
+@@ -0,0 +1,109 @@
++package gitpaths_test
++
++import (
++	"errors"
++	"strconv"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++
++	"github.com/argoproj-labs/gitops-promoter/internal/utils/gitpaths"
++)
++
++// uniqueKey returns a key no other spec uses, because the registry is process-wide.
++func uniqueKey(name string) gitpaths.Key {
++	return gitpaths.Key{
++		RepoURL:           "https://example.com/" + name + "/" + strconv.FormatInt(GinkgoRandomSeed(), 10) + ".git",
++		ProviderKind:      "ScmProvider",
++		ProviderNamespace: "default",
++		ProviderName:      "provider",
++	}
++}
++
++var _ = Describe("GetOrCreate", func() {
++	It("runs create once for concurrent callers of one key and gives them all its path", func() {
++		key := uniqueKey("concurrent")
++		DeferCleanup(gitpaths.Delete, key)
++
++		var calls, entered, returned atomic.Int32
++		release := make(chan struct{})
++		const callers = 16
++		paths := make([]string, callers)
++		var wg sync.WaitGroup
++		for i := range callers {
++			wg.Add(1)
++			go func() {
++				defer GinkgoRecover()
++				defer wg.Done()
++				entered.Add(1)
++				p, err := gitpaths.GetOrCreate(key, func() (string, error) {
++					calls.Add(1)
++					<-release
++					return "/repo/concurrent", nil
++				})
++				returned.Add(1)
++				Expect(err).NotTo(HaveOccurred())
++				paths[i] = p
++			}()
++		}
++		// Every caller is inside GetOrCreate while create runs, and none returns until create does: the others
++		// wait for it rather than running their own or returning early.
++		Eventually(calls.Load).Should(Equal(int32(1)))
++		Eventually(entered.Load).Should(Equal(int32(callers)))
++		Consistently(returned.Load, 100*time.Millisecond).Should(BeZero())
++		close(release)
++		wg.Wait()
++
++		Expect(calls.Load()).To(Equal(int32(1)))
++		for _, p := range paths {
++			Expect(p).To(Equal("/repo/concurrent"))
++		}
++		Expect(gitpaths.Get(key)).To(Equal("/repo/concurrent"))
++	})
++
++	It("records nothing when create fails, and tries again on the next call", func() {
++		key := uniqueKey("retry")
++		DeferCleanup(gitpaths.Delete, key)
++
++		_, err := gitpaths.GetOrCreate(key, func() (string, error) { return "", errors.New("boom") })
++		Expect(err).To(MatchError("boom"))
++		Expect(gitpaths.Get(key)).To(BeEmpty())
++		Expect(gitpaths.GetValues()).NotTo(ContainElement(""))
++
++		p, err := gitpaths.GetOrCreate(key, func() (string, error) { return "/repo/retry", nil })
++		Expect(err).NotTo(HaveOccurred())
++		Expect(p).To(Equal("/repo/retry"))
++	})
++
++	It("keeps keys that differ only in the provider apart", func() {
++		a := uniqueKey("provider")
++		b := a
++		b.ProviderNamespace = "other"
++		c := a
++		c.ProviderKind, c.ProviderNamespace = "ClusterScmProvider", ""
++		for _, k := range []gitpaths.Key{a, b, c} {
++			DeferCleanup(gitpaths.Delete, k)
++		}
++
++		pa, err := gitpaths.GetOrCreate(a, func() (string, error) { return "/repo/a", nil })
++		Expect(err).NotTo(HaveOccurred())
++		pb, err := gitpaths.GetOrCreate(b, func() (string, error) { return "/repo/b", nil })
++		Expect(err).NotTo(HaveOccurred())
++		pc, err := gitpaths.GetOrCreate(c, func() (string, error) { return "/repo/c", nil })
++		Expect(err).NotTo(HaveOccurred())
++		Expect([]string{pa, pb, pc}).To(Equal([]string{"/repo/a", "/repo/b", "/repo/c"}))
++		Expect(gitpaths.GetValues()).To(ContainElements("/repo/a", "/repo/b", "/repo/c"))
++	})
++
++	It("forgets a key on Delete", func() {
++		key := uniqueKey("delete")
++		_, err := gitpaths.GetOrCreate(key, func() (string, error) { return "/repo/delete", nil })
++		Expect(err).NotTo(HaveOccurred())
++		gitpaths.Delete(key)
++		Expect(gitpaths.Get(key)).To(BeEmpty())
++		Expect(gitpaths.GetValues()).NotTo(ContainElement("/repo/delete"))
++	})
++})
+diff --git a/internal/utils/gitpaths/suite_test.go b/internal/utils/gitpaths/suite_test.go
+new file mode 100644
+index 0000000..3a9ee53
+--- /dev/null
++++ b/internal/utils/gitpaths/suite_test.go
+@@ -0,0 +1,17 @@
++package gitpaths_test
++
++import (
++	"testing"
++
++	. "github.com/onsi/ginkgo/v2"
++	. "github.com/onsi/gomega"
++)
++
++func TestGitpaths(t *testing.T) {
++	t.Parallel()
++
++	RegisterFailHandler(Fail)
++
++	c, _ := GinkgoConfiguration()
++	RunSpecs(t, "gitpaths Suite", c)
++}

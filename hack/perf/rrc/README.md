@@ -112,3 +112,106 @@ All of these push the same `refs/notes/promoter.history`. `SetHistoryNotes` retr
 4. **Extra reconcile:** each RRC is reconciled a second time after its own delete (a NotFound pass, cheap). Harmless.
 5. The release becomes effective immediately thanks to `EnqueueCTP`. A hand-pushed stamp without a wake waited out the
    whole 150 s window. RRC is the clear improvement over the manual path, for about 170 ms of extra latency.
+
+---
+
+# Comparison: RRC branch vs RRC branch + #2513 (shared git clone)
+
+**Builds**
+- **base**: `feat/release-restored-commit` @ `2de1701` (#2553 as is).
+- **combined**: the same commit merged with #2513 @ `473d72f` (draft). This is a local merge made only for
+  measurement; `combo-rrc-plus-2513.patch` is its full diff against base.
+
+**What the merge needed besides the textual conflicts**
+1. *RRC controller ported the way #2513 ports RestoreActiveCommit:*
+   - `git.ObjectIdentity("ReleaseRestoredCommit", ns, name)`;
+   - `ReleaseRefs` in place of `RemoveClone`;
+   - `defer requeueWhileHistoryNoteBusy(...)`.
+2. *`SetHistoryNotes`* (the multi-note write `BackfillRestoreNotes` uses, which #2513 doesn't have) was
+   reimplemented on #2513's batched writer. Its notes are queued together, so they always share one batch.
+3. *`PromotionHistoryNotesLocal`* (used by the ChangeTransferPolicyHistory controller on the restore branch) now
+   reads the identity's own notes ref.
+4. I checked every notes read in the restore code, and all of them go through `localNotesRef`.
+
+**Validation of the combined build:** `internal/git` and `gitpaths` pass. The full controller suite passes:
+659 passed, 0 failed, 1 pending, 1 skipped, including every restore and RRC spec.
+
+**How to run:** `go test -tags rrcperf -run TestRRCPerfCompare` on base, and `-tags 'rrcperf combo'` on the
+combined build. The adapter files `internal/git/rrc_perf_adapter_*_test.go` handle the identity and cleanup
+differences between the two builds. The builds were run alternately, group by group, on the same 4-vCPU container.
+- **warm**: a ChangeTransferPolicy identity of the environment fetched notes and the branch just before the RRC.
+  This is the normal case, because the policy reconciles continuously.
+- **cold**: no clone exists and the caches are empty (the first RRC after a controller restart).
+
+## Single RRC (git work, p50)
+
+| Scenario | base | combined | HTTP requests | Downloaded |
+|---|---|---|---|---|
+| depth 200, **warm** | 292 ms | **158 ms** | 19 → 8 | 92 KB → 1 KB |
+| depth 200, cold | 257 ms | 266 ms | 19 → 19 | same |
+| depth 5 000, warm | 369 ms | **128 ms** | 19 → 8 | 2.3 MB → 1 KB |
+| depth 20 000, warm | 702 ms | **146 ms** | 19 → 8 | 8.8 MB → 1 KB |
+| depth 20 000, cold | 655 ms | 719 ms | 19 → 19 | 8.8 MB both |
+| 50 000 notes, warm | 425 ms | **190 ms** | 19 → 8 | 3.8 MB → 1 KB |
+| shared branch, 200 commits on top, warm | 312 ms | **146 ms** | 21 → 8 | 275 KB → 1 KB |
+| unmarked `git revert` (X2), warm | 289 ms | **160 ms** | 19 → 8 | |
+| nothing in force, warm | 144 ms | **53 ms** | 15 → 4 | |
+| RTT 25 ms, warm | 769 ms | **356 ms** | 19 → 8 | |
+| RTT 100 ms, warm | 2 206 ms | **954 ms** | 19 → 8 | |
+
+Phase breakdown, warm, depth 200 (base → combined):
+
+| Phase | base | combined |
+|---|---|---|
+| clone | 5 ms | 0 ms |
+| fetchNotes | 79 ms | 24 ms |
+| getBranchSha | 38 ms | 21 ms |
+| restoreBlockState | 36 ms | 12 ms |
+| unblockRestore | 97 ms | 94 ms |
+| cleanup | 17 ms | 5 ms |
+
+* **Warm, the normal case:** the time no longer grows with history depth or notes volume. The RRC reuses objects
+  the policy already fetched and only runs `ls-remote` plus ref moves. In this case it removes both "full history
+  per RRC" and "notes downloaded twice" from the earlier list.
+* **Cold** (the first RRC after a restart): no change, within noise.
+* **What remains** is the stamp write itself (`unblockRestore`, about 90 ms): the notes fetch and push in the batch.
+
+## Concurrent RRCs on one repository
+
+| Scenario | base: first-attempt failures | combined | base: until all released (p50 / max) | combined |
+|---|---|---|---|---|
+| 5 at once, warm | 4 / 20 | **0 / 20** | 0.70 s / 2.1 s | **0.26 s / 0.27 s** |
+| 10 at once, warm | 17 / 40 | **0 / 40** | 1.19 s / 4.3 s | **0.42 s / 0.46 s** |
+| 10 at once, cold | 12 / 30 | **0 / 30** | 1.21 s / 3.0 s | **0.56 s / 0.59 s** |
+| 10 at once, RTT 25 ms | 20 / 30 | **0 / 30** | 3.8 s / 6.4 s | **0.67 s / 0.70 s** |
+| 10 + 4 in-process note writers (policies) | 23 / 30, **2 fell to 5 min** | **0 / 30** | 5.1 s / 8.4 s | **0.43 s / 0.46 s** |
+| 5 duplicate RRCs, same environment | 0 / 20 (21 push retries) | 0 / 20 (0 retries) | 0.58 s / 0.79 s | **0.22 s / 0.24 s** |
+| 10 + 2 outside writers, 1 push/s each | 20 / 40 | **0 / 40** | 2.7 s / 4.7 s | **0.52 s / 0.62 s** |
+| 10 + 4 outside writers, 1 push/s each | 16 / 40 | **0 / 40** | 1.3 s / 4.5 s | **0.65 s / 0.76 s** |
+| 10 + 2 outside writers pushing **back to back** (stress) | 17 / 30, 0 to 5 min | **29 / 30, 19 to 5 min** | 3.1 s / 6.8 s | 2.8 s / 7.3 s (+5 min for 19) |
+
+No stamp was lost in any run on either build.
+
+**In-process contention is gone.** The policies and RRCs in one controller process now share one batched writer,
+so the 32–67% first-attempt failure rate from section 3 drops to 0. That rate was the main risk this report found.
+
+**One regression under extreme outside contention.** Every queued note rides in one batch, so a batch that loses
+its push 3 times fails all 10 RRCs at once. They retry together 1 s later and can lose together again. On base,
+10 independent pushers each had their own chance. This happened only when two outside writers pushed back to back
+with no pause, and it reproduced in both runs. At 1 push/s per outside writer, the combined build had no failures.
+The controller runs leader-elected, so outside writers are people or other tools pushing notes. Mitigations if it
+matters:
+- more push attempts for a batch;
+- jittered backoff between batch retries;
+- treat a batch that lost to an outside writer as `ErrHistoryNoteBusy`, which is a short requeue rather than an
+  error that counts toward the 5-minute slow delay.
+
+## End to end (envtest, real controllers, paired runs)
+
+| Build | RRC deleted | Hold cleared | Dev PR merged | All envs | Git operations in the window |
+|---|---|---|---|---|---|
+| base | 157 ms | 243 ms | 520 ms | 1.48 s | 1 clone, 7 fetch, 11 notes fetches, 4 notes pushes |
+| combined | **130 ms** | **205 ms** | **467 ms** | 1.43 s | 0 clones, 4 fetch, **5** notes fetches, 4 notes pushes |
+
+The test repositories are tiny, so the end-to-end gain is small: about 40 ms on clearing the hold. The git-level
+numbers above show where the gap widens: deep history, many notes, real network latency, and concurrent releases.
