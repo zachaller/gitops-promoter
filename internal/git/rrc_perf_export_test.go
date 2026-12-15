@@ -14,6 +14,10 @@ func ResetProcessCachesForPerf() {
 	pathCommits.mu.Lock()
 	clear(pathCommits.results)
 	pathCommits.mu.Unlock()
+
+	backfilledTipsMu.Lock()
+	clear(backfilledTips)
+	backfilledTipsMu.Unlock()
 }
 
 // SetGitBinForPerf points the package at another git executable (a counting wrapper) and returns

@@ -1,0 +1,64 @@
+diff --git a/docs/advanced-usage/rolling-back.md b/docs/advanced-usage/rolling-back.md
+index 43ea777..9346bf2 100644
+--- a/docs/advanced-usage/rolling-back.md
++++ b/docs/advanced-usage/rolling-back.md
+@@ -208,7 +208,7 @@ other restore, including on a newer version that was put back, and is released t
+ 
+ Limitations:
+ 
+-- Only the last 100 commits of the active branch are compared. A rollback to a version older than that is not
++- Only the last 1000 commits of the active branch are compared. A rollback to a version older than that is not
+   recognized unless it was written with a RestoreActiveCommit or the script below.
+ - The content has to match exactly. A rollback that only partly undoes a change, or that edits other files in
+   `activePath` at the same time, is an ordinary change.
+diff --git a/docs/upgrading.md b/docs/upgrading.md
+index afc423e..8a0e05f 100644
+--- a/docs/upgrading.md
++++ b/docs/upgrading.md
+@@ -43,7 +43,7 @@ deletes itself. A rollback that is still held afterwards is released with a Rele
+ Rollbacks written outside Promoter (for example `git revert`, or a pull request merged in the SCM without Promoter) now
+ hold the environment the same way, until released. The ChangeTransferPolicy records them, and earlier rollbacks
+ further down the active branch, as restores in promotion history by writing their promotion-history notes with
+-`Promoter-restored-from`. On the first reconcile after the upgrade this looks back up to 100 commits per environment
++`Promoter-restored-from`. On the first reconcile after the upgrade this looks back up to 1000 commits per environment
+ and pushes the new notes in one push. Earlier rollbacks do not hold the environment. See
+ [Rollbacks written outside Promoter](advanced-usage/rolling-back.md#rollbacks-written-outside-promoter).
+ 
+diff --git a/internal/git/git.go b/internal/git/git.go
+index 00389ec..31c3926 100644
+--- a/internal/git/git.go
++++ b/internal/git/git.go
+@@ -2222,7 +2222,7 @@ func (c *pathCommitCache) put(key pathCommitKey, commit string) {
+ // maxRollbackDetectionWalk bounds the first-parent walk detectRollback makes from the active tip. A
+ // rollback to content that was last on the branch further back than this is not detected; a restore
+ // written by Promoter is still recognized by its Promoter-restored-from marker.
+-const maxRollbackDetectionWalk = 100
++const maxRollbackDetectionWalk = 1000
+ 
+ // rollback is what detectRollback found about the active tip.
+ type rollback struct {
+diff --git a/internal/git/restore_test.go b/internal/git/restore_test.go
+index d96d534..97105aa 100644
+--- a/internal/git/restore_test.go
++++ b/internal/git/restore_test.go
+@@ -809,9 +809,9 @@ var _ = Describe("RestoreActiveBranch", func() {
+ 		Expect(gate).To(Equal(released), "the release is not lost under the later commit")
+ 	})
+ 
+-	// The rollback walk stops after 100 commits, so a restore under more neighbours' commits than that
++	// The rollback walk stops after 1000 commits, so a restore under more neighbours' commits than that
+ 	// is only found by looking for the last commit that changed activePath.
+-	It("RestoreBlockState keeps holding a restore under more than 100 commits that do not change activePath", func() {
++	It("RestoreBlockState keeps holding a restore under more than 1000 commits that do not change activePath", func() {
+ 		mustGit(workDir, "checkout", "-b", "environment/development")
+ 		Expect(os.MkdirAll(filepath.Join(workDir, "app"), 0o755)).To(Succeed())
+ 		v1 := commitFile("app/version.txt", "v1\n", "app v1")
+@@ -826,7 +826,7 @@ var _ = Describe("RestoreActiveBranch", func() {
+ 		restored, err := g.RestoreActiveBranch(ctx, "environment/development", "app", v1)
+ 		Expect(err).NotTo(HaveOccurred())
+ 		mustGit(workDir, "pull", "--ff-only", "origin", "environment/development")
+-		for i := range 101 {
++		for i := range 1001 {
+ 			mustGit(workDir, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("another app %d", i))
+ 		}
+ 		tip := strings.TrimSpace(mustGit(workDir, "rev-parse", "HEAD"))

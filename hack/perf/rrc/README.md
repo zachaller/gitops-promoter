@@ -215,3 +215,33 @@ matters:
 
 The test repositories are tiny, so the end-to-end gain is small: about 40 ms on clearing the hold. The git-level
 numbers above show where the gap widens: deep history, many notes, real network latency, and concurrent releases.
+
+## Raising the rollback walk limit from 100 to 1000
+
+`maxRollbackDetectionWalk` (internal/git/git.go) bounds how many first-parent commits rollback
+detection and the restore-note backfill look at. `walk-limit-1000.patch` raises it to 1000 (constant,
+the boundary test in restore_test.go moved from 101 to 1001 commits, and the two docs that say 100).
+Applied to the RRC branch locally only; the PR branch is unchanged.
+
+`TestRollbackWalkCost` (`internal/git/rrc_walk_perf_test.go`, tag `rrcperf`) builds a 2,000-commit active
+branch where every N-th promotion is a hand-written rollback (content of two versions back, no
+trailers), then times, from a fresh clone with process caches cleared and no notes on the remote:
+`DetectRollback` at the tip (what RestoreBlockState does) and `BackfillRestoreNotes` (what the
+ChangeTransferPolicy does once per new tip, and in bulk on the first reconcile after the upgrade).
+
+| Rollback every | Limit | Detect p50 | Backfill p50 | Notes written | git processes | HTTP requests |
+|---|---|---|---|---|---|---|
+| never | 100 | 7.7 ms | 8.6 ms | 0 | 2 | 0 |
+| never | 1000 | 31.9 ms | 93.7 ms | 0 | 2 | 0 |
+| 100 commits | 100 | 6.8 ms | 7.7 ms | 0 | 2 | 0 |
+| 100 commits | 1000 | 33.6 ms | 257 ms | 9 | 34 | 6 |
+| 20 commits | 100 | 9.1 ms | 121 ms | 4 | 19 | 6 |
+| 20 commits | 1000 | 32.2 ms | 622 ms | 49 | 154 | 6 |
+| 5 commits | 100 | 9.7 ms | 257 ms | 19 | 64 | 6 |
+| 5 commits | 1000 | 30.6 ms | 2,054 ms | 199 | 604 | 6 |
+
+Detection stays two git commands at either limit; it costs about 25 ms more per cold walk, and results
+are cached per tip. Backfill grows with the number of unmarked rollbacks found in the window: about
+three git processes per rollback, all pushed in one notes push. It runs once per tip; later tips skip
+rollbacks that already have notes. With no rollbacks at all the 1000-commit backfill still costs about
+85 ms more, which is CPU in the window scan rather than git.
