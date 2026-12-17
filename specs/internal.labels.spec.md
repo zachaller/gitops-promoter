@@ -94,14 +94,18 @@ func ObservedManaged(desired, applied, scm []string) []string
   `expression returned invalid label names: <validation error>` (wrapped).
 - **B9** On success the result keeps expression order. An empty list expression (`[]`) MUST return a
   non-nil empty slice `[]string{}`.
-- **B10** `SetsEqual` MUST NOT mutate its arguments. Different lengths → false; both empty → true;
-  otherwise compare sorted copies. (Duplicates are counted as in a multiset of sorted copies.)
+- **B10** `SetsEqual` MUST NOT mutate its arguments. Different lengths → false; both empty (nil and
+  `[]string{}` are equivalent) → true; otherwise compare sorted copies element by element, so inputs are
+  compared as multisets (`[a a b]` ≠ `[a b b]`).
 - **B11** `Diff`: `toAdd` = elements of desired not in applied; `toRemove` = elements of applied not in
-  desired. Both sorted ascending; each is nil when empty. Labels on the SCM that are not in applied are
-  never removed (ownership rule).
+  desired. Both sorted ascending; each is nil when empty. Duplicates in an input are not removed (a
+  label appearing twice in desired and absent from applied appears twice in toAdd). Labels on the SCM
+  that are not in applied are never removed (ownership rule).
 - **B12** `ObservedManaged`: if desired ∪ applied is empty, return nil. Otherwise return, sorted
-  ascending, the elements of scm that are in desired ∪ applied (so a label still applied but no longer
-  desired is reported until it is removed).
+  ascending, the elements of scm that are in desired ∪ applied, keeping duplicates from scm (so a label
+  still applied but no longer desired is reported until it is removed). When the managed set is
+  non-empty but nothing in scm matches, return a non-nil empty slice.
+- **B13** Whenever `Evaluate` returns an error, the returned slice is nil.
 
 ## Errors
 
@@ -125,6 +129,9 @@ func ObservedManaged(desired, applied, scm []string) []string
 
 ## Freedom
 
+- Whether the expr environment is declared with a map or a struct, as long as the three variable names
+  and their types match B5 and `PromotionStrategy` can be nil.
+- Whether errors use sentinels or `%w` wrapping, as long as the message text matches.
 - Cache data structure (`sync.Map`, mutex+map, LRU) and whether compile errors are cached.
 - File split between evaluator and validation code; helper names.
 - Implementation of the newline/NUL check (regexp or byte scan).
