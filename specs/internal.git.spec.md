@@ -167,13 +167,16 @@ func (e *RestoreAlreadyReleasedError) Error() string // E8
 
 // ---- unexported identifiers that the held-out export_test.go aliases (exact names and types) ----
 
-// gitBin is the absolute path of the git executable, resolved once at package init with
-// exec.LookPath("git"); init panics if git is not found. All git subprocesses run this path.
-var gitBin string
+// gitBin is the path of the git executable from exec.LookPath("git"); panics if git is not found.
+// All git subprocesses run this path. It MUST be set by the variable's own initializer
+// (e.g. `var gitBin = mustLookPathGit()`), NOT inside an init() func: the held-out
+// export_test.go copies it with `var GitBin = gitBin`, and Go initializes package-level
+// variables before running init() funcs, so an init()-assigned value would be seen as "".
+var gitBin string = mustLookPathGit()
 
 // fullObjectID matches a complete lowercase SHA-1 or SHA-256 object ID:
-// `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`.
-var fullObjectID *regexp.Regexp
+// `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`. Same rule as gitBin: initialize it in its declaration.
+var fullObjectID *regexp.Regexp = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // gitChildEnv builds the complete environment for a git subprocess (B8).
 func gitChildEnv(user, token string, extraEnv []string) []string
