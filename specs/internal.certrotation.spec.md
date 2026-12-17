@@ -104,7 +104,12 @@ func (m markerDirCleanup) NeedLeaderElection() bool // false
   | `--apiserver-cert-rotation-secret-name` | `SecretName` | string |
   | `--apiserver-cert-rotation-service-name` | `ServiceName` | string |
   | `--apiserver-cert-rotation-apiservice-name` | `APIServiceName` | string |
-  There is no flag for `Namespace`.
+  There is no flag for `Namespace`. The usage strings are user-visible (`promoter controller --help`) and
+  MUST be exactly:
+  - `--apiserver-cert-rotation`: `Generate, rotate and inject the dashboard aggregation apiserver's serving certificate with the built-in cert-controller. The CA and cert are written to --apiserver-cert-rotation-secret-name and the CA is injected into the APIService. Leave disabled when the serving cert comes from cert-manager or is provided by you.`
+  - `--apiserver-cert-rotation-secret-name`: `Name of the Secret the dashboard apiserver's CA and serving certificate are stored in.`
+  - `--apiserver-cert-rotation-service-name`: `Name of the dashboard apiserver Service; used to build the serving certificate DNS names.`
+  - `--apiserver-cert-rotation-apiservice-name`: `Name of the APIService whose caBundle is kept in sync with the generated CA.`
 - **B3** `Validate` returns nil when `Enabled` is false (regardless of other fields). When enabled it
   collects one error per empty field and returns `errors.Join` of them (nil if none):
   - SecretName: `--apiserver-cert-rotation-secret-name must be set when --apiserver-cert-rotation is enabled`
@@ -145,7 +150,7 @@ func (m markerDirCleanup) NeedLeaderElection() bool // false
 
 ## Freedom
 
-- Flag help text wording; wrapping message wording other than B3.
+- Wrapping message wording other than B3. (Flag help text is NOT free: see B2.)
 
 ## Notes
 

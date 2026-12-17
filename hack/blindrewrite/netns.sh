@@ -22,4 +22,10 @@ if [[ -n "${KUBEBUILDER_ASSETS:-}" ]]; then
   fi
   export KUBEBUILDER_ASSETS="$wrap"
 fi
+# Commit signing configured for this machine (commit.gpgsign with an external signer) talks to a local service
+# that is unreachable from the new namespace, which makes every `git commit` in tests fail; disable it here.
+i="${GIT_CONFIG_COUNT:-0}"
+export "GIT_CONFIG_KEY_$i=commit.gpgsign" "GIT_CONFIG_VALUE_$i=false"
+export "GIT_CONFIG_KEY_$((i+1))=tag.gpgsign" "GIT_CONFIG_VALUE_$((i+1))=false"
+export GIT_CONFIG_COUNT=$((i+2))
 exec unshare -n bash -c 'python3 -I "$0" && exec "$@"' "$here/lo_up.py" "$@"
