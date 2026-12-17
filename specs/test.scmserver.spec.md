@@ -89,7 +89,7 @@ names and types (B-JSON). Fields and status codes listed here are normative.
   *known* once now ≥ mergeableAt), preview merge SHA, iterations (Azure), PR statuses (Azure), completion
   queue (Azure), async-merge task (Bitbucket Cloud), `hiddenUntil` (list lag / admin hide), timestamps.
 - **Commit status**: one record per status/build/check-run with a global ID, repo, SHA, context (GitHub
-  context/check name, GitLab name, Azure `genre/name` context, Bitbucket key, Gitea context), state in the
+  context/check name, GitLab name, Azure `context.name` (genre stored separately), Bitbucket key, Gitea context), state in the
   provider's own vocabulary, description, target URL, and for GitHub check runs `status`/`conclusion`.
 - **Principal**: the authenticated caller: name (shown as author/pusher), rate-limit key, optional GitHub
   installation ID / App ID.
@@ -976,7 +976,8 @@ type WebhookDelivery struct {
   CompletionDelay`.
 - **B-AZ6** Commit statuses: body `{state, description, targetUrl, context{name, genre}}`; state ∈ `notSet`,
   `pending`, `succeeded`, `failed`, `error`, `notApplicable` (else 400); empty `context.name` → 400; unknown
-  commit → 404 `TF401175: The commit <sha> does not exist.`; stored context = `genre/name` (or `name`).
+  commit → 404 `TF401175: The commit <sha> does not exist.`; the record's context is `context.name` exactly (the admin
+  API reports it unchanged); `context.genre` is stored separately and echoed back in the response.
 - **B-AZ7** Labels: list `{count, value:[{id,name,active}]}`; add `{name}` (empty → 400) returns the label;
   label ids are stable GUIDs `00000000-0000-4000-8000-<%012d>`; remove by name or id, missing → 404
   `The label <x> was not found on the pull request.`; delete → 204.
