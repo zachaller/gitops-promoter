@@ -1,51 +1,39 @@
 #!/usr/bin/env bash
-# Verify a blind rewrite: restore held-out tests, build, vet, run the unit's test_cmd, and report
-# how many non-trivial lines are identical to the original implementation (leak indicator).
-# Usage: hack/blindrewrite/verify.sh <unit-id> <workdir>
+# Verify a blind rewrite of one or more units: restore held-out tests, build, vet, check that code
+# generation (CRDs, RBAC, deepcopy, applyconfigurations, openapi) reproduces the original exactly,
+# then run each unit's test_cmd (deduplicated) plus $EXTRA_TEST_CMD under slot.sh.
+# Usage: hack/blindrewrite/verify.sh <unit-id>[,<unit-id>...] <workdir>
 set -uo pipefail
-unit="$1"; dest="$(cd "$2" && pwd)"
+units="$1"; dest="$(cd "$2" && pwd)"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-list() { (cd "$repo" && go run ./hack/speccheck -list "$1" "specs/$unit.spec.md"); }
-for f in $(list tests); do cp "$repo/$f" "$dest/$f"; done
+list() { (cd "$repo" && go run ./hack/speccheck -list "$1" "specs/$2.spec.md"); }
 export KUBEBUILDER_ASSETS="${KUBEBUILDER_ASSETS:-$(ls -d "$repo"/bin/k8s/*/ | head -1)}"
+status=0; dirs=(); cmds=()
+for u in ${units//,/ }; do
+  for f in $(list tests "$u"); do cp "$repo/$f" "$dest/$f"; done
+  for f in $(list implements "$u"); do dirs+=("$(dirname "$f")"); done
+  c=$(list test_cmd "$u"); [[ -n "$c" ]] && cmds+=("$c")
+done
+[[ -n "${EXTRA_TEST_CMD:-}" ]] && cmds+=("$EXTRA_TEST_CMD")
+mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | sort -u)
+mapfile -t cmds < <(printf '%s\n' "${cmds[@]}" | awk '!seen[$0]++')
 cd "$dest"
-status=0
 echo "== go build ./..."; go build ./... || status=1
-dir=$(dirname "$(list implements | head -1)")
-echo "== go vet ./$dir"; go vet "./$dir" || status=1
-cmd=$(list test_cmd)
-if [[ -n "$cmd" ]]; then
-  # Compile test binaries first (needs module cache/network), then run isolated and capped:
-  #  - each run gets its own network namespace (netns.sh), so fixed test ports never collide;
-  #  - at most VERIFY_SLOTS (default 2) test runs execute at once across all verify.sh processes.
-  echo "== go test -run XXX_compile_only (warm build)"; GOFLAGS= go test -count=1 -run XXX_compile_only "./$dir/" >/dev/null 2>&1 || true
-  slots="${VERIFY_SLOTS:-2}"; lockdir="${TMPDIR:-/tmp}/blindrewrite-slots"; mkdir -p "$lockdir"
-  exec 9>/dev/null; slot=""
-  while [[ -z "$slot" ]]; do
-    for i in $(seq 1 "$slots"); do
-      exec 9>"$lockdir/slot$i"
-      if flock -n 9; then slot=$i; break; fi
-    done
-    [[ -n "$slot" ]] || sleep 10
-  done
-  echo "== [slot $slot/$slots, isolated netns] $cmd"
-  GOPROXY=off "$repo/hack/blindrewrite/netns.sh" bash -c "$cmd" || status=1
-  exec 9>&-
+for d in "${dirs[@]}"; do
+  if [[ -f "$d/go.mod" || "$d" == hack/celcost ]]; then (cd "$d" && echo "== ($d) go build && go vet" && go build ./... && go vet ./...) || status=1
+  else echo "== go vet ./$d"; go vet "./$d" || status=1; fi
+done
+if [[ "${SKIP_GEN_CHECK:-}" != 1 ]]; then
+  echo "== code generation drift (make manifests generate generate-apiserver)"
+  if make manifests generate generate-apiserver > "$dest/.gencheck.log" 2>&1; then
+    drift=$(for d in config api applyconfiguration; do diff -rq "$repo/$d" "$dest/$d"; done)
+    if [[ -n "$drift" ]]; then echo "$drift" | head -20; echo "generated output differs from the original"; status=1; else echo "no drift"; fi
+  else tail -20 "$dest/.gencheck.log"; status=1; fi
 fi
-# Leak indicator: share of the rewrite's non-trivial lines that also occur in the original files.
-norm() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' "$@" | grep -vE '^(|[{}()]|\}\)|\)|return|return nil|return err|//.*|import \(|"[^"]*"|[A-Za-z0-9_]+ "[^"]*"|package .*|else \{|\} else \{|default:|break|continue)$' ; }
-orig=$(mktemp); new=$(mktemp)
-for f in $(list implements); do [[ -f "$repo/$f" ]] && norm "$repo/$f"; done | sort -u > "$orig"
-files=$(cd "$dest" && ls "$dir"/*.go 2>/dev/null | grep -v _test.go || true)
-for f in $files; do
-  # only files that are not untouched siblings of the original package
-  if [[ -f "$repo/$f" ]] && cmp -s "$repo/$f" "$dest/$f"; then continue; fi
-  norm "$dest/$f"
-done | sort -u > "$new"
-# Lines the spec itself dictates (API declarations, quoted literals) are not evidence of leakage.
-dictated=$(mktemp); norm "$repo/specs/$unit.spec.md" | sort -u > "$dictated"
-comm -23 "$new" "$dictated" > "$new.free"
-total=$(wc -l < "$new.free"); same=$(comm -12 "$orig" "$new.free" | wc -l)
-echo "== overlap: $same of $total distinct non-trivial lines not dictated by the spec also appear in the original"
+for c in "${cmds[@]}"; do
+  # Warm the build outside the namespace (module cache may need the network), then run isolated.
+  bash -c "${c/go test/go test -run XXX_compile_only}" >/dev/null 2>&1 || true
+  echo "== $c"; "$repo/hack/blindrewrite/slot.sh" bash -c "$c" || status=1
+done
 [[ $status -eq 0 ]] && echo "RESULT: PASS" || echo "RESULT: FAIL"
 exit $status

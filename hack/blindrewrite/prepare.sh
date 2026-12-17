@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Create a blind-rewrite sandbox for one SpecMD unit (see specs/SPEC_LANGUAGE.md §4).
-# Usage: hack/blindrewrite/prepare.sh <unit-id> <workdir>
+# Create a blind-rewrite sandbox for one or more SpecMD units (see specs/SPEC_LANGUAGE.md §4).
+# Usage: hack/blindrewrite/prepare.sh <unit-id>[,<unit-id>...] <workdir>
 set -euo pipefail
-unit="$1"; dest="$2"
+units="$1"; dest="$2"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-spec="$repo/specs/$unit.spec.md"
-[[ -f "$spec" ]] || { echo "no spec $spec" >&2; exit 1; }
 [[ ! -e "$dest" ]] || { echo "$dest already exists" >&2; exit 1; }
+list() { (cd "$repo" && go run ./hack/speccheck -list "$1" "specs/$2.spec.md"); }
+for u in ${units//,/ }; do [[ -f "$repo/specs/$u.spec.md" ]] || { echo "no spec for $u" >&2; exit 1; }; done
 mkdir -p "$dest"
-# Copy without git history, build outputs or UI dependencies. bin/ is symlinked for envtest assets.
+# Copy without git history, build outputs or UI dependencies. bin/ is symlinked for envtest assets/tools.
 (cd "$repo" && tar --exclude=./.git --exclude=./bin --exclude='./ui/*/node_modules' --exclude=./cover.out -cf - .) | (cd "$dest" && tar -xf -)
 ln -s "$repo/bin" "$dest/bin"
-list() { (cd "$repo" && go run ./hack/speccheck -list "$1" "specs/$unit.spec.md"); }
-for f in $(list implements) $(list tests); do rm -f "$dest/$f"; done
-echo "prepared $dest for $unit"
-echo "removed (to be re-implemented):"; list implements | sed 's/^/  /'
-echo "held out (acceptance tests):";    list tests | sed 's/^/  /'
+for u in ${units//,/ }; do
+  for f in $(list implements "$u") $(list tests "$u"); do rm -f "$dest/$f"; done
+  echo "$u: removed $(list implements "$u" | wc -l) source file(s), held out $(list tests "$u" | wc -l) test file(s)"
+done
+echo "$units" > "$dest/.blind-units"
+echo "prepared $dest"
