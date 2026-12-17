@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 17:03 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 17:04 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -65,11 +65,11 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | C1r2 | cmd, cmd.demo | #1 PASS, #2 PASS | ✅ certified |
 | C3r2 | test.scmserver | #1 PASS, #2 PASS | ✅ certified |
 | C4r2 | api.v1alpha1 | #1 PASS, #2 PASS | ✅ certified |
-| D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | - | pending |
+| D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | #1 running | in progress |
 | D3r2 | internal.controller--argocdcommitstatus | - | pending |
 | D4r2 | internal.controller--scheduledcommitstatus | - | pending |
 | D5r2 | internal.controller--dependentssuccessfulcommitstatus | - | pending |
-| D6r2 | internal.controller--webrequestcommitstatus | #2 running | in progress |
+| D6r2 | internal.controller--webrequestcommitstatus | #2 PASS | in progress |
 | D8r2 | internal.controller--changetransferpolicyhistory | #1 PASS, #2 PASS | ✅ certified |
 | D9r2 | internal.controller--pullrequest | #1 PASS, #2 running | in progress |
 | D10r2 | internal.controller--promotionstrategy | #1 PASS, #2 PASS | ✅ certified |
