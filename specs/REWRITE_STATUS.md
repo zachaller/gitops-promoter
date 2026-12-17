@@ -25,7 +25,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | B4 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | PASS | PASS | ✅ certified |
 | C1 | cmd, cmd.demo | PASS | PASS | ✅ certified |
 | C2 | hack.celcost, hack.view2ts, test.utils, test.scmserver.cmd | PASS | PASS | ✅ certified |
-| C3 | test.scmserver | running | running | in progress |
+| C3 | test.scmserver | FAIL | running | ⚠️ failing — spec fix / re-run |
 | C4 | api.v1alpha1 | PASS | PASS | ✅ certified |
 | D1 | internal.controller--core | PASS | PASS | ✅ certified |
 | D2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | PASS | PASS | ✅ certified |
