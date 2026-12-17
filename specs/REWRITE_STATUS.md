@@ -17,7 +17,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | PASS | FAIL | ⚠️ failing — spec fix / re-run |
 | A4 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | running | in progress |
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | running | in progress |
-| A6 | internal.webhookreceiver | running | running | in progress |
+| A6 | internal.webhookreceiver | running | PASS | in progress |
 | A7 | internal.apiserver | - | - | pending |
 | B1 (+ctrl) | internal.scms, internal.scms.fake | - | - | pending |
 | B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | - | - | pending |
