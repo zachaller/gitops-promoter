@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 04:32 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 04:37 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -13,8 +13,8 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | P5 (pilot) | internal.controller--timedcommitstatus | PASS | PASS | ✅ certified |
 | P6 (pilot) | internal.controller--gitcommitstatus | PASS | PASS | ✅ certified |
 | A1 (+ctrl) | internal.types.argocd, internal.types.conditions, internal.types.constants, internal.kinds, internal.version, internal.utils.gitpaths, internal.gitauth, internal.k8sfault | running | running | in progress |
-| A2 (+ctrl) | internal.cache, internal.certrotation, internal.settings | running | running | in progress |
-| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | - | running | in progress |
+| A2 (+ctrl) | internal.cache, internal.certrotation, internal.settings | running | PASS | in progress |
+| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | running | running | in progress |
 | A4 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | - | pending |
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | - | - | pending |
 | A6 | internal.webhookreceiver | - | - | pending |
