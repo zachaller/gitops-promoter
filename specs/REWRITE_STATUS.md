@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 15:51 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 15:53 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -64,7 +64,7 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | B4r2 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | #1 running | in progress |
 | C1r2 | cmd, cmd.demo | - | pending |
 | C3r2 | test.scmserver | - | pending |
-| C4r2 | api.v1alpha1 | - | pending |
+| C4r2 | api.v1alpha1 | #1 PASS | in progress |
 | D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | - | pending |
 | D3r2 | internal.controller--argocdcommitstatus | - | pending |
 | D4r2 | internal.controller--scheduledcommitstatus | - | pending |
