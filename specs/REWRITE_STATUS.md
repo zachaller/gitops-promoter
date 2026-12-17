@@ -61,10 +61,10 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | B1r2 (+ctrl) | internal.scms, internal.scms.fake | #1 PASS, #2 PASS | ✅ certified |
 | B2r2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | #1 PASS, #2 PASS | ✅ certified |
 | B3r2 (+scmserver) | internal.scms.azuredevops | #1 PASS, #2 PASS | ✅ certified |
-| B4r2 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | #1 running | in progress |
+| B4r2 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | #1 PASS | in progress |
 | C1r2 | cmd, cmd.demo | - | pending |
 | C3r2 | test.scmserver | - | pending |
-| C4r2 | api.v1alpha1 | #1 PASS | in progress |
+| C4r2 | api.v1alpha1 | #1 PASS, #2 running | in progress |
 | D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | - | pending |
 | D3r2 | internal.controller--argocdcommitstatus | - | pending |
 | D4r2 | internal.controller--scheduledcommitstatus | - | pending |
