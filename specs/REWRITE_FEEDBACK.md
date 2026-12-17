@@ -359,4 +359,112 @@ fixes that addressed this log are summarized in [REWRITE_SPEC_FIXES.md](REWRITE_
 - B5 whether a half-made marker dir is removed on failure (both remove); marker-file wrap partially given (both: "failed to create cert rotation marker file: %w").
 - B7 markerDirCleanup.Start ignoring RemoveAll errors unstated (both ignore).
 - B9 could say cert-controller reads through mgr.GetClient().
+
+==== ROUND 2 (main @ e4bc2f3) ====
+== P3r2-1 / P3r2-2 (internal.scms.github) ==
+- nil Spec.GitHub on provider/repository unspecified (both error / empty owner).
+- B4.3 vs E1: owner case (original vs lower) in lookup URL and not-found error unclear; B4/S2 re-read of cache after lookup can miss with TTL 0.
+- B5/B6: lookup timeout derived from first caller's ctx (waiters fail if it cancels) unspecified.
+- B22/B26: empty label list behaviour; B23 label escaping in DELETE path; B26/B28 exact vs case-insensitive label match.
+- B11/B12 write BaseURL on shared cached transport (race); B34 order of ID parse vs repo lookup; B35 "has an ID" = ID != nil.
+== P4r2-1 (internal.git) ==
+- E5 vs E9 CONTRADICTION: E5 format lacks "is not in the history of active branch" that the text says the message contains (rewriter added a parenthetical).
+- E1 stderr trimmed?; B26/B30/B35a/B49 "(stderr: …)" suffix duplicates stderr already in E1 <err>.
+- B34 first fetch error aborts?; B11/B24/B26-28/B34 E2 when no clone?; B39 notes show cached?; B53/B56-58 "non-empty" multi-valued trailer; B42 env; B10a/B12/B24 failed local ref read.
+== A2r2-1 (internal.cache, internal.settings) ==
+- settings B1 vs B5: does GetScopeDirect's error include the accessor's second wrap?; B5 NotFound cause contents; B10 AddToScheme wrap, cached id pointer vs copy, concurrent bootstrap; B2 list omits GetScopeDirect.
+- cache B2 invalid instance-id label value; B8 discovery-failure wording; B9 nil ByObject; PartitionedControllerConfigurationObject panic message; L1 githubAppPrivateKey literal duplicated.
+== A2r2-2 ==
+- settings L2/B9 quoting of <c>/<l>; B2 vs B1 GetInstanceID wrap exception; B11 cached pointer vs copy; cache B12 transform result alongside strip error; B8 Kind literal.
+== P4r2-2 (internal.git) ==
+- E5 contradiction (same as P4r2-1; spec fixed after both rewrites started).
+- E1 stderr trimming / duplicate (stderr: …) suffix; B34 error combination; B45 step-6 trailer-read wrap and SHA case; B56/B57 first vs any value; B45-B55 range cites nonexistent B51/B52/B54/B55; B27a zero-byte temp index; proxyRelatedEnvVars name referenced by internal/utils/http_tls.go not in spec.
+== A4r2-1 (internal.utils, ordercommitstatusgate) ==
+- ocsg E1 vs B1: raw vs defaulted ref in <group>/<kind> (same for B2/B5); B3 <gvk> format; B4 remembered non-NotFound error.
+- utils B24/B27 old-error quoting and wrapping (affects B28 conflict-only event suppression); B21/B28 nil recorder; B61 invalid template option panic; B42 <Kind> fallback when TypeMeta empty; B59 "comparable indexer"; B29 LastTransitionTime "now" vs SetStatusCondition preserve.
+== A4r2-2 ==
+- utils B55 event on NotFound delete; B28 Eventf with message as format string (% mangling); B42 return values besides error; B59 nil indexer; B21-B28 startTime purpose; (plus E1/B3/B24/B29 as A4r2-1).
+== B1r2-1 (internal.scms, fake) ==
+- fake: nil Spec.Fake; B6 temp-dir pattern & unparsable ls-remote lines; B12 checks on ctx-cancel Wait error; B13 ctx & stdout wording; B15 in-place label slice; B5.4 nil vs empty labels; API lists vars then says names free.
+- scms B3.4 vs MergeResult doc comment (Azure) contradiction (intentional).
+== A5r2-1 (webrequest, simulator) ==
+- simulatortypes Response doc (JSON-decoded) vs simulate#B3 (copy Body); simulate#B6 omits publishTo vs controller B24.
+- webrequest B5 "must return bool, got %T" unreachable with expr.AsBool; B28 "empty" vs B8/B9/B12 "blank"; B52 status on partial emit failure; B20 phase error prefix in env context; B48 branches without previous entry; B27 output marshal error; B42 duplicate branches; B30 deprecated Method not normalized.
+== B1r2-2 ==
+- fake API import block lists the package under two names; B12 result string / non-exit errors; B11 temp-dir removal failure, empty commit message; B3 vs B16-B21 lookup wrap implied.
+== A5r2-2 ==
+- simulate B3 vs Response doc (this one decodes JSON strings — differs from A5r2-1); B4/B5/B9/B10 double-wrapping of compile errors; B27 ResponseOutput carry-over without trigger.response, blank output expression; B54 stale non-applicable branches in LastSuccessfulShas; B42 previous SuccessOutput unused.
+== B2r2-1 (gitlab, gitea, forgejo) ==
+- gitlab B17 FindOpen metrics op; B19 GetUrl lookup prefix; B21/B22 IID parse vs ensureProjectLabels order, empty label list; B10 nil status+nil err; B23 dedupe creates; API corev1/v1 double alias.
+- gitea B7/B9/B13 nil PR "panic" vs MAY-alternative only for Create; B17 re-list failure after 422; B15 zero label IDs; B12 nil vs empty SCMLabels, nil head/base; B11 resp nil; B18 no paging safety bound. forgejo spec depends wholly on gitea spec.
+== B3r2-1 (azuredevops) ==
+- rule numbering gaps (no B7, B13/B14; B27 between B20/B21); B27 metrics ctx (caller vs poll), cut-off request error choice; B12 no-match value; B23 nil status; B19/B26 success codes; B25/B26 label quoting; FindOpen nil fields; status-code helper B12/B25 vs B11/B20; B4 interface assertions; API comment *git.Client wrong; B11 deref.
+== B2r2-2 ==
+- gitlab B17 nil response+nil err status; B23 409 metrics; B1/B4 nil spec.GitLab; API scmProvider arg for logGitLabRateLimitsIfAvailable undefined.
+- gitea B1 SDK client+error on unknown server version; forgejo B4 Body without omitempty sends "body":"" on Close.
+== B3r2-2 ==
+- B27 deadline-cut request (keeps polling vs B3r2-1 returns timeout); B12 metrics codes vs 500; FindOpen/GetUrl call order; nil AzureDevOps spec / nil PR status; B10 org source; B3 credential caching; B12 response without Id.
+== B4r2-1 (bitbucket cloud + DC) ==
+- nil BitbucketCloud/DataCenter specs; cloud B8 SDK name field; B17 hash quoted; B5 typed-nil provider.
+- DC B10 vs B9/B11/B12 pre-fetch recording; B2 NewRequest error text; B5 username requirement; B12 empty MergeSha always fails guard; B12/B14 empty mergeCommit.id; B18 empty commit id.
+== C4r2-1 (api.v1alpha1) ==
+- B1 "byte-identical to committed CRDs" uncheckable in sandbox; copyright header text/year unspecified; view.gen.ts needs make generate-ui-types (npm), not named; scratch .go files in WORKDIR get picked up by controller-gen; openapi-gen API-rule warnings expected (could say so).
+== C4r2-2 ==
+- copyright header text; B4 one init per file registering kind+List; B11 assertions vs root:false markers; B12 ClusterScmProviderKind vs literal; generate-ui-types not among listed targets.
+== B4r2-2 ==
+- "<%T>" brackets literal?; cloud B16 non-string state; B4 GetToken nil secret; dc B12 empty latestCommit; dc B4 provider name for nil provider; dc getPR recording (this one does not record; B4r2-1 does).
+== C1r2-1 (cmd, cmd.demo) ==
+- cmd B11.3/B11 log/exit wording; B16/B17/X2 panic messages "or similar"; B50 Run vs RunE; B14 nil instanceID logging.
+- demo B2 context source (cmd.Context() nil under Execute); B12 reader per prompt loses buffered input (struct fields constrained); B39/B51/B61 wording; B20 missing current context.
+== C1r2-2 ==
+- cmd B50 Run vs RunE (this uses RunE); B11.1 Namespace() error path; B18 runCtx shutdown deferral; B30.8 manager error check blocking?; demo B2.12 wrapping; B39 parent ctx cancel; B50/B51 go-github Content/nil SHA.
+== D11r2-1 (CTP controller) ==
+- B13 non-TooMany List error wrapping; which TooMany error remembered; B33.4/B57 template-render error wrapping; B44 history-delete wrapper; B50/B51 event object & AlreadyExists; B53 nil autoMerge deref; B60 Generic events; B11 atomic status assignment; B33.4 trailing newline trimming; B12 hint/suffix order; Notes changeTransferPolicyResources helper underspecified; ctpPullRequestListOptions with no PS label.
+== D11r2-2 ==
+- B11 FindMatchingHydratorNote error; B33.6 encodeTrailerDescription wrapping; B44 inner PR list/Get messages; B42 history upsert wrapper; B53 return server object vs cached; B15 vs API ExternallyMergedOrClosed field; Notes should say changeTransferPolicyResources seeds the test git repo.
+== C3r2-2 (test.scmserver) ==
+- B-GH2 JWT exp/iat errors; B-RL2 stable number / BB threshold / GitLab Ratelimit-Resettime format; B19 dropped-connection status; B-MERGE refresh of other PRs; Azure route template/ResourceAreas literal/abandon-merged 400 text; B-FAULT2 Faults() not in API; B-BB1 empty title/description; B-GL1 single missing field wording; B-ARCH4 angle brackets; B-GT2 force_merge owner, Gitea combined-state precedence; B11 Init webhooks; B-BBDC1/2/4 order, <state> case, start version.
+== D9r2-1 (PullRequest ctrl) ==
+- B11/E2 CreateFailed on GetUrl failure; B14.1 MergeFailed on trailer step; B11 digest vs GetUrl order; B5/B33 releaseFinalizer NotFound; B29(c) old Terminating; E3 wrapping; B12 intent; status.externallyMergedOrClosed never mentioned.
+== C3r2-1 (test.scmserver) ==
+- B-GL1 single missing field; B-GH4 422 detail; B-REF PR head after source change; B-GH3 on smart HTTP; Azure OPTIONS/ResourceAreas auth, B-AZ7 label GUID numbering, B-AZ5 policy message; B-ARCH4 brackets; B-BB3 <n>; B-WH4 GitLab user_name/Bitbucket actor needed by webhook receiver; B-BBDC1/2/3 exception names, <state> case; Reset keeps ID counter.
+- PROCESS NOTE: this agent ran the controller suite and an scm-server outside slot.sh (load 32) and its server initially wrote temp dirs under /tmp; stopped on request.
+--- D10r2-1 (promotionstrategy) ---
+B1: recover() allowed but no panic error text (reused "panic in reconciliation: %v"). B2: wrapped Get error wording unspecified. B9: calculateStatus when len(ctps)!=len(envs) or nil CTP unspecified; duplicate branch in status.environments — which wins unstated (kept first). B12/B13: wrap text for requeue-duration and rate-limiter errors not given. S4: 1h sweep cutoff strictness unspecified. B13/Purpose: does not say a PS created before its gate recovers only via the fast retries (maxFastAttempts 3) then 5 min; tests depend on gate appearing quickly. B17: owner-reference kind literal vs reflect unspecified.
+--- D10r2-2 (promotionstrategy) ---
+B1/B2: whether deferred status write is skipped on NotFound unclear. B9: nil/missing ctps[i] and duplicate branches unspecified. B16: empty commit-status list -> omit vs empty unspecified. B23/S4: whether a retry tick re-creates swept state unclear. B18: "exactly one call to utils.StampInstanceIDLabel" fragile if labels built in a helper; say explicitly. Notes: whether promotionStrategyResource (held-out test helper) calls setupInitialTestGitRepoOnServer is unstated.
+--- D8r2-1 (changetransferpolicyhistory) ---
+B4: %q slot values unspecified (used spec.RepositoryReference.Name / scmProvider.GetName()). B10.3: dedup proposed shas before LoadCommits unstated. B10.4: whether skipped failures are logged unstated. B11: partial value alongside error — keep or zero unstated; whether removeKnownTrailers runs on read failure unstated. B12/B13: error value to log for non-http(s) URL unstated. B20: For predicate form unclear; CTP map fn not named in API, non-CTP behaviour unstated.
+--- D8r2-2 (changetransferpolicyhistory) ---
+B10.3: first vs all GetTrailers values, dedup unstated; whether LoadCommitAndMetadataBlobs/LoadHistoryNotes are skipped on empty rev-list unstated. B11/Concepts: which value of a multi-valued trailer to use unstated (used first). B11: removeKnownTrailers on GetShaMetadataFromGit failure unstated. B4: %q arg and ObjectKey only "as the CTP controller does". B12/B13: missing phase trailer unhandled. B20: CTP map fn request not named. Notes vs B14: empty-key quirk conflicts with CRD MinLength=1.
+--- D6r2-2 (webrequestcommitstatus) ---
+API: predicate fn returns predicate.Funcs but import block omits predicate (and builder, controller, event, equality, metav1). B20/B21: Fake provider with empty Domain -> allowed host "" rejects every URL; tests' default fake has no domain — spec should say so. B21: whether hostMatches lowercases itself unstated. B26: message given as literal; format not stated. B4/B19: not stated that wrapping must preserve B26 text. B12: builder call order listed but irrelevant. B18: nil-response error wording unspecified. B17/B19: no named constants for 30s/60s timeouts.
+--- D9r2-2 (pullrequest) ---
+B11/B14.2: whether Warning event fires when helper fails on trailer step / GetUrl unstated. B11: labels not pushed until next reconcile after Create — say explicitly. B29(c): whether old object must also be Terminating unstated. B31: whether provider.GetUrl counts as provider.Get under text check unclear. B27: nil Spec.GitHub handling unstated. B5 releaseFinalizer: NotFound on release Update ignored or not unstated. Notes: pullRequestResources helper should say PR carries a valid >=40-char mergeSha (CRD constraint).
+--- D2r2-1 (commitstatus, scmprovider, clusterscmprovider, gitrepository, controllerconfiguration) ---
+controllerconfiguration Notes: "must provide a stand-in" for loadShippedControllerConfigurationForTests but not where — say "in a scratch _test.go". scmprovider B10 / clusterscmprovider B10 / gitrepository B8: "Delete events only" predicate — shared helper allowed? (sibling rewrites could collide; wrote inline). scmprovider B5.1 / clusterscmprovider B5: double List of dependents implied not stated; cluster pre-step error wording unspecified. commitstatus B7: nil spec.github -> error (MAY). commitstatus B3/B4: order of empty sha/phase vs already-published check unstated. commitstatus B9: wrap wording unspecified.
+--- D6r2-1 (webrequestcommitstatus) ---
+B21: "bare IPv6 literal has no port" wrong for unbracketed ::1 (url.Port() returns "1"); only [::1] behaves as described. B21 hostMatches lowercasing responsibility unclear. B19: nil secretRef error wording free. B19/B18: nil Secret and nil-response error text unspecified. B12: Named("webrequestcommitstatus") required though siblings don't call Named. B6/B7: should note engine only fires for envs whose PS proposed/activeCommitStatuses contain spec.key. B18: empty body -> json.Unmarshal fails -> "" not stated.
+--- D3r2-1 (argocdcommitstatus) ---
+B7/EX1: "failed to get Application" wrap for steps 1-3 odd for step 2 (cross-app check). B4: nil KubeConfigProvider unspecified. B8: inner wrap text for GetScmProviderAndSecretFromRepositoryReference/CreateGitOperationsProvider not given. B17/B19: per-cluster handler construction unstated; PS handler ClusterName empty? B16: controller name unstated; SkipNameValidation pointer vs value. B11: kind literal vs reflect. B12 vs B13: order of URL rendering vs previous-phase Get unstated.
+--- D2r2-2 (commitstatus, scmprovider, clusterscmprovider, gitrepository, controllerconfiguration) ---
+commitstatus B6: nil provider+nil error — original message ends in %!w(<nil>); wording free. commitstatus B7: nil spec.github -> error (MAY). commitstatus B2/B3: order of empty sha/phase check vs ensureControllerInstanceIDStable unstated. scmprovider B10/gitrepository B8/clusterscmprovider B10: Delete-only predicate construct unnamed. controllerconfiguration: non-NotFound Get error behaviour unstated. scmprovider/clusterscmprovider B5: double-wrap of checkDependencies errors unstated.
+--- D3r2-2 (argocdcommitstatus) ---
+B18: whether Update maps old and new (metric L5 increments twice) unstated. B7: partial applicationsSelected on mid-failure written by B1 — intended? B7 sort stability unstated. B16/B17: controller name / WithClusterNotFoundWrapper unstated. B2/B3/B4/B11/B14: wrap wording free. B8: wrapper for CreateGitOperationsProvider error unstated. B18: lastTransitionTime comparison (nil handling) unstated. Notes vs API: testArgoCDCommitStatusYAML stand-in needed for vet only noted in Notes.
+--- D4r2-1 (scheduledcommitstatus) ---
+B15/B17/B19: <tz> in `invalid timezone "<tz>"` — window field or resolved zone? B14: Next(now-duration) already > now-duration so "c+duration > now" filter is vacuous; real stop is c <= now. B15/B17: "latest end" compared as instants across zones — unstated. B17: whether all allow windows are validated after one is active unstated. B12: wrap wording free. B4 vs B6: spec-vs-status branch lookup easy to miss. Rule order B18-B20 out of sequence.
+--- D5r2-2 (dependentssuccessfulcommitstatus) ---
+B19: "PS environment at index >= 1" — spec.environments or status.environments? Legacy object with mismatched label skipped silently? B16: whether kept existing CS feeds B20 condition inheritance unstated. B17: previousPhase from child CS spec.phase vs previous status (TimedCS uses latter). B12.3: comparison helper unnamed. B9: duplicate dependsOn entries and in-degree counting unstated. B11/B12: no recursion guard on unvalidated graph. B21: wrap wording free. B23: Create/Delete/Generic "return true" vs zero predicate.Funcs.
+--- P5r2-1 (timedcommitstatus) ---
+B15: whether to call .Named unstated. B5-B9: env branch not in PS spec — skip vs error (ScheduledCS errors). B2/B4: log level for missing PS unstated. B14 vs B7: "pending with remaining>0" redundant. Literals jump L4->L6. API names processEnvironments/calculateRequeueDuration vs Freedom "names free"; calculateCommitStatusPhase mentioned but not declared.
+--- D4r2-2 (scheduledcommitstatus) ---
+B5/B3a/B4: order of status.environments reset vs branch validation not explicit. B4: ps.Name vs spec ref name. B12: wrap wording free. B14 vs B19: step cap stated twice; numbering out of order. B20: duplicate branch in status undefined. EX16: CRD rejects env with no allow/exclude window — not mentioned. Front matter lists internal.settings; API omits robfig/cron/v3 import.
+--- D5r2-1 (dependentssuccessfulcommitstatus) ---
+B19: spec vs status environments for "index >= 1"; whether OrphanedCommitStatusDeleted event fires on NotFound delete. B20 vs conditions package: CommitStatusesNotReady vs DependentsSuccessfulCommitStatusNotReady. B11: how to guarantee b not in its own ancestor list unstated. B16/B17: order of URL render vs apply-config build. B17: what object goes into the valid set for B19/B20. B6/B21: wrap wording partly given.
+--- P5r2-2 (timedcommitstatus) ---
+B15: .Named unstated. B9 vs API: tcs.Spec.CommitStatusKey() required but marked Deprecated in type file. B7/B8: pending with remaining 0 impossible — B14 check redundant. B11: event vs upserted-list order unstated. B2/B4: no Errors section though B4 requires strategy name in message. B5: nil vs empty list unstated. Literals: L5 missing.
+--- P6r2-1 (gitcommitstatus) ---
+EX1/EX6/B6.1: PS via promotionStrategyResource also needs a DependentsSuccessfulCommitStatus, else PS status never fills — unstated. EX8: direct reconciler must use managerClient (field index for orphan cleanup), EX8 says "Client". B6.3: partial error text. B4: not-found/get-failed wording unspecified. B8: non-bool run result handling unstated. B14: Named/WithOptions order irrelevant. B1-B4 vs B13: top-level "failed to process environments" wrap unspecified.
+--- P6r2-2 (gitcommitstatus) ---
+EX8: should name managerClient (k8sClient lacks controller-owner-UID field index -> "field label not supported"). B4: not-found wording open. B6.3: empty-SHA error text not given. B8: outer wrap level unspecified. Concepts/B6 vs API field comments: types describe pending phase + nil ExpressionResult on compile failure, spec says whole reconcile fails. B14: Named vs Watches order.
 ```

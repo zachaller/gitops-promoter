@@ -17,7 +17,9 @@ run() {  # run <tree> <outdir>
     *) echo "unknown tool $tool" >&2; exit 2 ;;
   esac
 }
-want="/tmp/blindrewrite-golden/$tool"; got="$(mktemp -d)"
+# Cache the original's output per last code commit, so a merge from main invalidates it.
+key="$(git -C "$orig" log -1 --format=%h -- . ':(exclude)specs' ':(exclude)_rewrites' ':(exclude)hack/blindrewrite' 2>/dev/null || echo nogit)"
+want="/tmp/blindrewrite-golden/$key/$tool"; got="$(mktemp -d)"
 [[ -d "$want" ]] || run "$orig" "$want"
 run "$here" "$got"
 if diff -ru "$want" "$got" > "$got.diff"; then echo "ok   golden $tool"; rm -rf "$got" "$got.diff"
