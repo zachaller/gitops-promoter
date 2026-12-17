@@ -26,7 +26,7 @@ done
 if [[ "${SKIP_GEN_CHECK:-}" != 1 ]]; then
   echo "== code generation drift (make manifests generate generate-apiserver)"
   if make manifests generate generate-apiserver > "$dest/.gencheck.log" 2>&1; then
-    drift=$(for d in config api applyconfiguration; do diff -rq "$repo/$d" "$dest/$d"; done)
+    drift=$(for d in config api applyconfiguration test/external_crds; do diff -rq "$repo/$d" "$dest/$d"; done)
     if [[ -n "$drift" ]]; then echo "$drift" | head -20; echo "generated output differs from the original"; status=1; else echo "no drift"; fi
   else tail -20 "$dest/.gencheck.log"; status=1; fi
 fi
