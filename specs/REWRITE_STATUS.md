@@ -73,7 +73,7 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | D8r2 | internal.controller--changetransferpolicyhistory | - | pending |
 | D9r2 | internal.controller--pullrequest | - | pending |
 | D10r2 | internal.controller--promotionstrategy | - | pending |
-| D11r2 | internal.controller--changetransferpolicy | #1 running | in progress |
+| D11r2 | internal.controller--changetransferpolicy | #1 running, #2 running | in progress |
 
 ## Whole-tree assembly — round 1 (main @ 559b254)
 
