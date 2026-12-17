@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 09:17 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 09:20 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
