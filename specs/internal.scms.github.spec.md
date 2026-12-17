@@ -280,11 +280,12 @@ func phaseToCheckRunStatus(phase promoterv1alpha1.CommitStatusPhase) string // B
 
 ### Pull requests
 
-All PR methods except `Get`/`GetUrl` ordering below first resolve the GitRepository
-`{Namespace: pullRequest.Namespace, Name: pullRequest.Spec.RepositoryReference.Name}` (error or nil →
-`failed to get GitRepository: %w`), and use `owner = gitRepo.Spec.GitHub.Owner`,
-`repo = gitRepo.Spec.GitHub.Name`. `Status.ID` is parsed with `strconv.Atoi` (error →
-`failed to convert PR number to int: %w`). Every HTTP call that produced a response is recorded with
+Every PR method resolves the GitRepository
+`{Namespace: pullRequest.Namespace, Name: pullRequest.Spec.RepositoryReference.Name}` with
+`utils.GetGitRepositoryFromObjectKey` (error or nil → `failed to get GitRepository: %w`) and uses
+`owner = gitRepo.Spec.GitHub.Owner`, `repo = gitRepo.Spec.GitHub.Name`. Methods that need a number
+parse `Status.ID` with `strconv.Atoi` (error → `failed to convert PR number to int: %w`) before any
+HTTP call; the relative order of the parse and the GitRepository lookup is free except where stated. Every HTTP call that produced a response is recorded with
 `metrics.RecordSCMCall(ctx, gitRepo, metrics.SCMAPIPullRequest, <op>, resp.StatusCode, duration, getRateLimitMetrics(resp.Rate))`
 — including failed responses (non-2xx); calls with no response are not recorded.
 

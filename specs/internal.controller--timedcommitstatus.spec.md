@@ -127,6 +127,8 @@ Per-environment evaluation (in `spec.environments` order)
   `pending` and the new phase is `success`. Collect transitioned branches.
 - **B11** After a successful upsert, call
   `emitCommitStatusPhaseChangedEvent(r.Recorder, tcs, tcs.Spec.Key, branch, previousPhase, newPhase)`
+  (the raw `tcs.Spec.Key`, which may be empty — intentionally NOT the defaulted `CommitStatusKey()` used in B9;
+  preserve this difference),
   where `previousPhase` is `""` when the branch had no previous status entry. That helper emits nothing
   when phases are equal and otherwise emits an event with reason `CommitStatusPhaseChanged` on the TCS
   whose message contains `changed from <prev> to <new>` (`<none>` for an empty previous phase), e.g.

@@ -25,7 +25,10 @@ for f in $files; do
   if [[ -f "$repo/$f" ]] && cmp -s "$repo/$f" "$dest/$f"; then continue; fi
   norm "$dest/$f"
 done | sort -u > "$new"
-total=$(wc -l < "$new"); same=$(comm -12 "$orig" "$new" | wc -l)
-echo "== overlap: $same of $total distinct non-trivial lines in the rewrite also appear in the original"
+# Lines the spec itself dictates (API declarations, quoted literals) are not evidence of leakage.
+dictated=$(mktemp); norm "$repo/specs/$unit.spec.md" | sort -u > "$dictated"
+comm -23 "$new" "$dictated" > "$new.free"
+total=$(wc -l < "$new.free"); same=$(comm -12 "$orig" "$new.free" | wc -l)
+echo "== overlap: $same of $total distinct non-trivial lines not dictated by the spec also appear in the original"
 [[ $status -eq 0 ]] && echo "RESULT: PASS" || echo "RESULT: FAIL"
 exit $status
