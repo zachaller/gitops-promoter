@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 18:16 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 18:40 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -99,3 +99,21 @@ Two problems showed up only at assembly time; both are fixed.
 - **`promoter controller --help` differed in both trees.** The `internal.certrotation` spec left flag help text
   free, but the CLI prints it. The spec now pins the four usage strings (B2). Group **A2c** re-wrote that unit
   twice, blind, and both rewrites pass with the golden `--help` check. The trees use A2c in place of A2's certrotation.
+
+## Whole-tree assembly — round 2 (main @ e4bc2f3)
+
+After merging 103 commits from main, the specs of every affected unit were updated (see the round-2 section of
+the feedback log). Each of the 23 changed groups was then rewritten blind **twice more**, as `*r2` groups, from
+the updated specs. All 46 round-2 rewrites passed on their first attempt; no spec fix was needed in between,
+except one wording fix to `internal.git` E5, made while P4r2 was running. Unchanged groups keep their round-1
+rewrites, which these trees re-check against the new tests.
+
+| Tree | Composition | Build / vet / drift | Held-out tests (28 packages) | Controller suite | Golden (cmdhelp, celcost, view2ts) |
+|---|---|---|---|---|---|
+| A | rewrite #1 of every round-2 group; first passing round-1 rewrite of each unchanged group | ✅ / ✅ / no drift | ✅ all ok | ✅ 697 s | ✅ all ok |
+| B | rewrite #2 of every round-2 group; second passing round-1 rewrite of each unchanged group | ✅ / ✅ / no drift | ✅ all ok | ✅ 721 s | ✅ all ok |
+
+One harness problem showed up only at assembly time, and it is fixed. `golden.sh` cached the original's output
+once, so `view2ts` was first compared against the **pre-merge** original and failed: main had replaced
+`lastRequestTime`/`lastResponseStatusCode` with a `lastRequest` object. The cache is now keyed by the original's
+last code commit. With a fresh original, all three golden checks pass on both trees.
