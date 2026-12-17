@@ -19,7 +19,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | PASS | ✅ certified |
 | A6 | internal.webhookreceiver | PASS | PASS | ✅ certified |
 | A7 | internal.apiserver | PASS | PASS | ✅ certified |
-| B1 (+ctrl) | internal.scms, internal.scms.fake | PASS | running | in progress |
+| B1 (+ctrl) | internal.scms, internal.scms.fake | PASS | PASS | ✅ certified |
 | B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | PASS | PASS | ✅ certified |
 | B3 (+scmserver) | internal.scms.azuredevops | PASS | PASS | ✅ certified |
 | B4 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | running | running | in progress |
