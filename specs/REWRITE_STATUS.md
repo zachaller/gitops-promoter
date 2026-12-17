@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 06:33 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 06:44 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -30,9 +30,9 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | D1 | internal.controller--core | PASS | PASS | ✅ certified |
 | D2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | PASS | PASS | ✅ certified |
 | D3 | internal.controller--argocdcommitstatus | PASS | PASS | ✅ certified |
-| D4 | internal.controller--scheduledcommitstatus | running | running | in progress |
-| D5 | internal.controller--dependentssuccessfulcommitstatus | - | - | pending |
-| D6 | internal.controller--webrequestcommitstatus | - | - | pending |
+| D4 | internal.controller--scheduledcommitstatus | running | PASS | in progress |
+| D5 | internal.controller--dependentssuccessfulcommitstatus | running | running | in progress |
+| D6 | internal.controller--webrequestcommitstatus | running | - | in progress |
 | D7 | internal.controller--restoreactivecommit | - | - | pending |
 | D8 | internal.controller--changetransferpolicyhistory | - | - | pending |
 | D9 | internal.controller--pullrequest | - | - | pending |
