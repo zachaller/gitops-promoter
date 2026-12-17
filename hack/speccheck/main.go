@@ -346,6 +346,24 @@ func checkAPI(root string, s *spec) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
+	testSet := map[string]bool{}
+	for _, f := range s.fm.Tests {
+		testSet[filepath.Clean(f)] = true
+	}
+	siblingMethods := map[string]bool{}
+	for _, e := range entries {
+		rel := filepath.Join(filepath.Clean(s.fm.Dir), e.Name())
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || implSet[rel] {
+			continue
+		}
+		if file, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.SkipObjectResolution); err == nil {
+			for _, d := range file.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv != nil {
+					siblingMethods[fd.Name.Name] = true
+				}
+			}
+		}
+	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
 			continue
@@ -358,8 +376,14 @@ func checkAPI(root string, s *spec) []string {
 		if err != nil || file.Name.Name != pkgName {
 			continue // external test package or unparsable
 		}
+		ownTest := testSet[rel]
 		ast.Inspect(file, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && declared[id.Name] && !ast.IsExported(id.Name) {
+				// A method name that a sibling file also declares (on another type) is ambiguous
+				// without type information; only the unit's own tests make it required.
+				if siblingMethods[id.Name] && !ownTest {
+					return true
+				}
 				if _, already := required[id.Name]; !already {
 					required[id.Name] = "referenced by " + rel
 				}
