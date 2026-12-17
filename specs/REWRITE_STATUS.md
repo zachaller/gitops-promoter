@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 07:38 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 07:48 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -35,6 +35,6 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | D6 | internal.controller--webrequestcommitstatus | PASS | PASS | ✅ certified |
 | D7 | internal.controller--restoreactivecommit | PASS | PASS | ✅ certified |
 | D8 | internal.controller--changetransferpolicyhistory | PASS | PASS | ✅ certified |
-| D9 | internal.controller--pullrequest | running | - | in progress |
+| D9 | internal.controller--pullrequest | PASS | - | in progress |
 | D10 | internal.controller--promotionstrategy | - | - | pending |
 | D11 | internal.controller--changetransferpolicy | - | - | pending |
