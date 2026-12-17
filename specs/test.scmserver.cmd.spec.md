@@ -8,7 +8,7 @@ implements:
   - test/scmserver/cmd/main.go
 generated: []
 tests: []
-test_cmd: go build ./test/scmserver/cmd/
+test_cmd: go build -o /dev/null ./test/scmserver/cmd/
 depends_on:
   - test.scmserver
 ---
