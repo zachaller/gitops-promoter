@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 09:51 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 14:15 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -42,6 +42,38 @@ two independent rewrites pass.
 | D10 | internal.controller--promotionstrategy | #1 PASS, #2 PASS | ✅ certified |
 | D11 | internal.controller--changetransferpolicy | #1 FAIL, #2 PASS, #3 PASS | ✅ certified |
 | A2c | internal.certrotation | #1 PASS, #2 PASS | ✅ certified |
+
+## Round 2: main @ e4bc2f3
+
+After 103 upstream commits were merged, the specs of every changed unit were updated (`specs/MAIN_SYNC.md`) and every
+group whose source changed was rewritten blind twice more against the new main. Groups whose source did not change
+keep their round-1 rewrites, which are re-checked against the new tests by the whole-tree assembly below.
+
+| Group | Units | Rewrite attempts | Status |
+|---|---|---|---|
+| P3r2 (+scmserver) | internal.scms.github | #1 PASS | in progress |
+| P4r2 (+ctrl) | internal.git | - | pending |
+| P5r2 | internal.controller--timedcommitstatus | - | pending |
+| P6r2 | internal.controller--gitcommitstatus | - | pending |
+| A2r2 (+ctrl) | internal.cache, internal.settings | - | pending |
+| A4r2 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | pending |
+| A5r2 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | - | pending |
+| B1r2 (+ctrl) | internal.scms, internal.scms.fake | - | pending |
+| B2r2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | - | pending |
+| B3r2 (+scmserver) | internal.scms.azuredevops | - | pending |
+| B4r2 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | - | pending |
+| C1r2 | cmd, cmd.demo | - | pending |
+| C3r2 | test.scmserver | - | pending |
+| C4r2 | api.v1alpha1 | - | pending |
+| D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | - | pending |
+| D3r2 | internal.controller--argocdcommitstatus | - | pending |
+| D4r2 | internal.controller--scheduledcommitstatus | - | pending |
+| D5r2 | internal.controller--dependentssuccessfulcommitstatus | - | pending |
+| D6r2 | internal.controller--webrequestcommitstatus | - | pending |
+| D8r2 | internal.controller--changetransferpolicyhistory | - | pending |
+| D9r2 | internal.controller--pullrequest | - | pending |
+| D10r2 | internal.controller--promotionstrategy | - | pending |
+| D11r2 | internal.controller--changetransferpolicy | - | pending |
 
 ## Whole-tree assembly
 
