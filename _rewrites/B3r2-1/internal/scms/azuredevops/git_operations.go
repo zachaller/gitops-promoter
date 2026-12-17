@@ -1,0 +1,166 @@
+package azuredevops
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/microsoft/azure-devops-go-api/azuredevops/v7"
+	v1 "k8s.io/api/core/v1"
+
+	"github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
+	"github.com/argoproj-labs/gitops-promoter/internal/scms"
+)
+
+// azureDevOpsTokenSecretKey is the Secret data key holding the Personal Access Token.
+const azureDevOpsTokenSecretKey = "token"
+
+var (
+	_ scms.GitOperationsProvider = GitAuthenticationProvider{}
+	_ scms.GitHTTPHeaderProvider = GitAuthenticationProvider{}
+)
+
+// GitAuthenticationProvider implements scms.GitOperationsProvider and scms.GitHTTPHeaderProvider for Azure DevOps.
+type GitAuthenticationProvider struct {
+	scmProvider      v1alpha1.GenericScmProvider
+	workloadIdentity *v1alpha1.AzureWorkloadIdentity
+	token            string
+	authType         AuthType
+}
+
+// AuthType represents the authentication method.
+type AuthType int
+
+const (
+	// AuthTypePAT indicates Personal Access Token authentication
+	AuthTypePAT AuthType = iota
+	// AuthTypeWorkloadIdentity indicates Azure workload identity authentication
+	AuthTypeWorkloadIdentity
+)
+
+// NewAzdoGitAuthenticationProvider creates a GitAuthenticationProvider for Azure DevOps. It never fails and does
+// not request a token: with workload identity the token is requested when needed.
+func NewAzdoGitAuthenticationProvider(scmProvider v1alpha1.GenericScmProvider, secret *v1.Secret) (GitAuthenticationProvider, error) {
+	if wi := workloadIdentityConfig(scmProvider); wi != nil {
+		return GitAuthenticationProvider{
+			scmProvider:      scmProvider,
+			workloadIdentity: wi,
+			authType:         AuthTypeWorkloadIdentity,
+		}, nil
+	}
+
+	var token string
+	if secret != nil {
+		token = string(secret.Data[azureDevOpsTokenSecretKey])
+	}
+	return GitAuthenticationProvider{
+		scmProvider: scmProvider,
+		token:       token,
+		authType:    AuthTypePAT,
+	}, nil
+}
+
+// workloadIdentityConfig returns the workload identity configuration of the SCM provider, or nil when there is none.
+func workloadIdentityConfig(scmProvider v1alpha1.GenericScmProvider) *v1alpha1.AzureWorkloadIdentity {
+	if scmProvider == nil {
+		return nil
+	}
+	spec := scmProvider.GetSpec()
+	if spec == nil || spec.AzureDevOps == nil {
+		return nil
+	}
+	return spec.AzureDevOps.WorkloadIdentity
+}
+
+// GetGitHttpsRepoUrl returns the HTTPS clone URL of an Azure DevOps repository.
+func (azdo GitAuthenticationProvider) GetGitHttpsRepoUrl(gitRepository v1alpha1.GitRepository) string {
+	var org string
+	if spec := azdo.scmProvider.GetSpec(); spec != nil && spec.AzureDevOps != nil {
+		org = spec.AzureDevOps.Organization
+	}
+	var project, name string
+	if gitRepository.Spec.AzureDevOps != nil {
+		project = gitRepository.Spec.AzureDevOps.Project
+		name = gitRepository.Spec.AzureDevOps.Name
+	}
+	return fmt.Sprintf("https://%s/%s/%s/_git/%s", domainOf(azdo.scmProvider), org, project, name)
+}
+
+// GetToken returns the token used to authenticate git operations.
+func (azdo GitAuthenticationProvider) GetToken(ctx context.Context) (string, error) {
+	if azdo.authType == AuthTypeWorkloadIdentity {
+		return workloadIdentityTokenFunc(ctx, azdo.workloadIdentity)
+	}
+	if azdo.token == "" {
+		return "", errors.New("azure DevOps Personal Access Token is empty - please check your secret configuration")
+	}
+	return azdo.token, nil
+}
+
+// GetGitHTTPHeader returns the URL prefix and the Authorization header git sends with workload identity. With a
+// Personal Access Token it returns no header, and git authenticates with basic auth.
+func (azdo GitAuthenticationProvider) GetGitHTTPHeader(ctx context.Context) (string, string, error) {
+	if azdo.authType != AuthTypeWorkloadIdentity {
+		return "", "", nil
+	}
+	token, err := workloadIdentityTokenFunc(ctx, azdo.workloadIdentity)
+	if err != nil {
+		return "", "", err
+	}
+	return "https://" + domainOf(azdo.scmProvider) + "/", "Authorization: Bearer " + token, nil
+}
+
+// GetUser returns the user name for git authentication.
+func (azdo GitAuthenticationProvider) GetUser(ctx context.Context) (string, error) {
+	return "git", nil
+}
+
+// GetClient returns a connection to the organization URL of the SCM provider. The org argument is ignored.
+func GetClient(ctx context.Context, scmProvider v1alpha1.GenericScmProvider, secret v1.Secret, org string) (*azuredevops.Connection, *GitAuthenticationProvider, error) {
+	orgURL := organizationURL(scmProvider)
+
+	var (
+		conn     *azuredevops.Connection
+		provider GitAuthenticationProvider
+		err      error
+	)
+	if wi := workloadIdentityConfig(scmProvider); wi != nil {
+		conn, provider, err = createWorkloadIdentityConnection(ctx, scmProvider, wi, orgURL)
+	} else {
+		conn, provider, err = createPATConnection(scmProvider, secret, orgURL)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return conn, &provider, nil
+}
+
+// createPATConnection creates a connection authenticated with the Personal Access Token in the secret.
+func createPATConnection(scmProvider v1alpha1.GenericScmProvider, secret v1.Secret, organizationUrl string) (*azuredevops.Connection, GitAuthenticationProvider, error) {
+	token := string(secret.Data[azureDevOpsTokenSecretKey])
+	if token == "" {
+		return nil, GitAuthenticationProvider{}, errors.New("azure DevOps token not found in secret")
+	}
+	conn := azuredevops.NewPatConnection(organizationUrl, token)
+	return conn, GitAuthenticationProvider{
+		scmProvider: scmProvider,
+		token:       token,
+		authType:    AuthTypePAT,
+	}, nil
+}
+
+// createWorkloadIdentityConnection creates a connection authenticated with an Entra ID token obtained through
+// Azure workload identity.
+func createWorkloadIdentityConnection(ctx context.Context, scmProvider v1alpha1.GenericScmProvider, wi *v1alpha1.AzureWorkloadIdentity, organizationUrl string) (*azuredevops.Connection, GitAuthenticationProvider, error) {
+	token, err := workloadIdentityTokenFunc(ctx, wi)
+	if err != nil {
+		return nil, GitAuthenticationProvider{}, err
+	}
+	conn := azuredevops.NewAnonymousConnection(organizationUrl)
+	conn.AuthorizationString = "Bearer " + token
+	return conn, GitAuthenticationProvider{
+		scmProvider:      scmProvider,
+		workloadIdentity: wi,
+		authType:         AuthTypeWorkloadIdentity,
+	}, nil
+}
