@@ -457,7 +457,7 @@ func checkCoverage(root string, specs []*spec) []string {
 		rel, _ := filepath.Rel(root, p)
 		if d.IsDir() {
 			base := d.Name()
-			if rel != "." && (strings.HasPrefix(base, ".") || base == "node_modules" || base == "bin" ||
+			if rel != "." && (strings.HasPrefix(base, ".") || strings.HasPrefix(base, "_") || base == "node_modules" || base == "bin" ||
 				base == "vendor" || base == "testdata" || base == "ui" || base == "dist" || base == "docs") {
 				return filepath.SkipDir
 			}
