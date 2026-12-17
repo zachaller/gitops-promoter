@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 05:05 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 05:12 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -16,7 +16,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | A2 (+ctrl) | internal.cache, internal.certrotation, internal.settings | PASS | PASS | ✅ certified |
 | A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | PASS | PASS | ✅ certified |
 | A4 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | running | PASS | in progress |
-| A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | running | in progress |
+| A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | PASS | ✅ certified |
 | A6 | internal.webhookreceiver | PASS | PASS | ✅ certified |
 | A7 | internal.apiserver | - | PASS | in progress |
 | B1 (+ctrl) | internal.scms, internal.scms.fake | - | - | pending |
