@@ -12,7 +12,7 @@ two independent rewrites pass.
 | P1 (pilot) | internal.labels | #1 PASS, #2 PASS | ✅ certified |
 | P2 (pilot) | internal.utils.httpauth | #1 PASS, #2 PASS | ✅ certified |
 | P3 (pilot) | internal.scms.github | #1 PASS, #2 PASS | ✅ certified |
-| P4 (pilot) | internal.git | #1 PASS (round 2), #2 PASS (round 2) | ✅ certified |
+| P4 (pilot) | internal.git | #1 PASS (pilot retry after spec fix), #2 PASS (pilot retry after spec fix) | ✅ certified |
 | P5 (pilot) | internal.controller--timedcommitstatus | #1 PASS, #2 PASS | ✅ certified |
 | P6 (pilot) | internal.controller--gitcommitstatus | #1 PASS, #2 PASS | ✅ certified |
 | A1 (+ctrl) | internal.types.argocd, internal.types.conditions, internal.types.constants, internal.kinds, internal.version, internal.utils.gitpaths, internal.gitauth, internal.k8sfault | #1 PASS, #2 PASS | ✅ certified |
