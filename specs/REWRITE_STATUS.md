@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 07:48 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 07:55 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -25,7 +25,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | B4 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | PASS | PASS | ✅ certified |
 | C1 | cmd, cmd.demo | PASS | PASS | ✅ certified |
 | C2 | hack.celcost, hack.view2ts, test.utils, test.scmserver.cmd | PASS | PASS | ✅ certified |
-| C3 | test.scmserver | FAIL | running | ⚠️ failing — spec fix / re-run |
+| C3 | test.scmserver | FAIL | FAIL | ⚠️ failing — spec fix / re-run |
 | C4 | api.v1alpha1 | PASS | PASS | ✅ certified |
 | D1 | internal.controller--core | PASS | PASS | ✅ certified |
 | D2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | PASS | PASS | ✅ certified |
@@ -35,6 +35,6 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | D6 | internal.controller--webrequestcommitstatus | PASS | PASS | ✅ certified |
 | D7 | internal.controller--restoreactivecommit | PASS | PASS | ✅ certified |
 | D8 | internal.controller--changetransferpolicyhistory | PASS | PASS | ✅ certified |
-| D9 | internal.controller--pullrequest | PASS | - | in progress |
+| D9 | internal.controller--pullrequest | PASS | running | in progress |
 | D10 | internal.controller--promotionstrategy | - | - | pending |
 | D11 | internal.controller--changetransferpolicy | - | - | pending |
