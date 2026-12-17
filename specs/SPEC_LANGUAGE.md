@@ -127,6 +127,12 @@ used internally") so rewriters don't waste effort matching them and reviewers do
    test), **rewrite error** (the spec said it — the rewrite was wrong), or **flaky test**
    (fails on the original too). Only spec gaps change the spec.
 5. A unit is **certified** when at least two independent blind rewrites pass `verify.sh`.
+6. Controller-package suites bind fixed ports (git server `5000+N`, webhook `3333+N`), so verify runs
+   and any rewriter scratch tests that use envtest under `internal/controller` MUST be serialized
+   (e.g. `flock <lockfile> hack/blindrewrite/verify.sh ...`). A failure with `bind: address already in use`
+   is an environment fault, not a test result: re-run it.
+7. `hack/blindrewrite/overlap.sh <unit> <w1> <w2>` is the leakage control: two independent rewrites
+   should resemble each other at least as much as either resembles the original.
 
 ## 5. Checking specs
 
