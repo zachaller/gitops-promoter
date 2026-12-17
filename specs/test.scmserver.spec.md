@@ -80,7 +80,12 @@ names and types (B-JSON). Fields and status codes listed here are normative.
   provider-native 404 for anything else.
 - **Admin API**: one plain-HTTP listener; JSON in/out.
 - **Repository** (`repo`): a bare git repository on disk plus metadata (global int64 ID, provider, owner,
-  optional Azure project, name, default branch, creation time, UUIDs, labels, statuses, protection, pull requests).
+  optional Azure project, name, default branch, creation time, UUIDs, labels, statuses, protection, pull requests,
+  `archived` flag, and for GitHub forks a `parent` repository).
+- **Fork network** (GitHub only): a repository created with `ForkOf` has that repository as parent; following
+  parents leads to the network **root** (the repository that is not a fork). A repository's **depth** is the
+  number of parents above it (root = 0).
+- **Archived**: an admin-set flag (B-ARCH) that makes the repository refuse the writes its provider refuses.
 - **fullName**: `owner/name`; for Azure DevOps `org/project/name`. GitLab owners may contain `/` (subgroups),
   so a GitLab fullName can be `group/subgroup/name`.
 - **Pull request** (`pullRequest`): server state for a PR/MR. States: `open`, `closed`, `merged`. Has a global
@@ -282,8 +287,9 @@ type CreateRepoRequest struct {
 	Owner         string   `json:"owner"`   // GitHub/Gitea/Forgejo owner, GitLab namespace, Azure org, Bitbucket workspace, Bitbucket DC project key
 	Project       string   `json:"project,omitempty"` // Azure DevOps project (required there)
 	Name          string   `json:"name"`
-	DefaultBranch string   `json:"defaultBranch,omitempty"` // default "main"
-	Init          bool     `json:"init,omitempty"`          // create an initial commit on the default branch
+	DefaultBranch string   `json:"defaultBranch,omitempty"` // default "main" (forks: the parent's default branch)
+	Init          bool     `json:"init,omitempty"`          // create an initial commit on the default branch; not with ForkOf
+	ForkOf        int64    `json:"forkOf,omitempty"`        // ID of the GitHub repository to fork (B11a)
 }
 
 type RepoInfo struct {
@@ -299,6 +305,8 @@ type RepoInfo struct {
 	UUID          string            `json:"uuid,omitempty"`
 	ProjectUUID   string            `json:"projectUUID,omitempty"`
 	ID            int64             `json:"id"`
+	ForkOf        int64             `json:"forkOf,omitempty"`   // parent repository ID, 0 when not a fork
+	Archived      bool              `json:"archived,omitempty"` // B-ARCH
 }
 
 type CommitRequest struct {
@@ -391,6 +399,11 @@ type ProtectionRequest struct {
 	RequiredStatuses []string `json:"requiredStatuses"` // empty removes protection
 }
 
+// ArchiveRequest archives or unarchives a repository (B-ARCH).
+type ArchiveRequest struct {
+	Archived bool `json:"archived"`
+}
+
 func (s *Server) Info() ServerInfo
 func (s *Server) Reset() error
 func (s *Server) CreateRepo(ctx context.Context, req CreateRepoRequest) (RepoInfo, error)
@@ -415,6 +428,7 @@ func (c *AdminClient) DeleteRepo(ctx context.Context, id int64) error
 func (c *AdminClient) Commit(ctx context.Context, repoID int64, req CommitRequest) (CommitResponse, error)
 func (c *AdminClient) SetBranch(ctx context.Context, repoID int64, branch string, req BranchRequest) (CommitResponse, error)
 func (c *AdminClient) SetProtection(ctx context.Context, repoID int64, branch string, req ProtectionRequest) error
+func (c *AdminClient) SetArchived(ctx context.Context, repoID int64, archived bool) error // PUT /api/repos/<id>/archived with ArchiveRequest{Archived: archived}
 func (c *AdminClient) PullRequests(ctx context.Context, repoID int64, state string) ([]PullRequestInfo, error)
 func (c *AdminClient) PullRequest(ctx context.Context, repoID int64, number int) (PullRequestInfo, error)
 func (c *AdminClient) PullRequestAction(ctx context.Context, repoID int64, number int, action PullRequestAction) (PullRequestInfo, error)
@@ -527,7 +541,13 @@ type WebhookDelivery struct {
     (each segment checked) → otherwise `invalid name %q: use letters, digits, '.', '-' and '_'`;
   - Bitbucket DC owner (project key) must match `^[A-Za-z][A-Za-z0-9_]{0,127}$` → else
     `invalid Bitbucket Data Center project key %q: it must start with a letter and contain only letters, digits and '_'`;
+  - `ForkOf != 0` with a provider other than GitHub → `only GitHub repositories can be forked`;
+  - `ForkOf != 0` with `Init` → `init cannot be combined with forkOf: a fork copies its parent's branches`;
+  - `ForkOf` not the ID of an existing GitHub repository → `fork parent <id>: not found` (wrapping the store's
+    not-found error);
   - a repo with the same provider + owner (+project) + name (case-insensitive) → `repository %s/%s already exists`.
+  Checks run in this order (name validation first, then the fork checks, then the parent lookup, then the
+  duplicate check).
 - **B11** On success: ID = next global ID (a single counter shared by repos, PRs, statuses, labels…, first value
   1001); DefaultBranch defaults to `main`; Azure repos get a random GUID `UUID`, and a `ProjectUUID` that is
   stable per (org, project); Bitbucket Cloud repos get `UUID` `{<guid>}`. The bare repo lives at
@@ -535,7 +555,13 @@ type WebhookDelivery struct {
   branch and config `http.receivepack=true`, `uploadpack.allowReachableSHA1InWant=true`,
   `uploadpack.allowFilter=true`, `receive.advertisePushOptions=true`, `gc.auto=0`, `receive.autogc=false`,
   `core.logAllRefUpdates=false`. `Init` commits `README.md` = `# <name>\n` with message `Initial commit` on the
-  default branch. `RepoInfo.Branches` is empty for a fresh repo without Init.
+  default branch. `RepoInfo.Branches` is empty for a fresh repo without Init. When `git init` (or the fork's
+  branch copy, B11a) fails, the repo is unregistered, its directory removed, and the error returned.
+- **B11a** Forks (GitHub): `DefaultBranch` defaults to the parent's default branch; after `git init --bare` the
+  fork copies every branch of the parent with `git fetch --no-tags <parent dir> +refs/heads/*:refs/heads/*`
+  (so `Branches` equal the parent's at fork time; no webhooks). The parent's pull requests, statuses and
+  labels are not copied. `RepoInfo.ForkOf` is the parent's ID; GitHub repo JSON has `"fork": true`. Deleting a
+  repository re-parents its forks onto the deleted repository's own parent (nil → they become roots).
 - **B12** Clone URLs (`RepoInfo.CloneURL`, base = provider public base URL): Azure
   `<base>/<org>/<project>/_git/<name>`; Bitbucket DC `<base>/scm/<KEY>/<name>.git`; all others
   `<base>/<owner>/<name>.git`.
@@ -570,10 +596,11 @@ type WebhookDelivery struct {
   | `GET /api/repos` | 200 []RepoInfo | ordered by ID |
   | `POST /api/repos` | 201 RepoInfo | 400 on validation errors |
   | `GET /api/repos/{id}` | 200 RepoInfo incl. Branches | |
-  | `DELETE /api/repos/{id}` | 204 | removes repo, its PRs/statuses and directory |
+  | `DELETE /api/repos/{id}` | 204 | removes repo, its PRs/statuses and directory; re-parents its forks (B11a) |
   | `POST /api/repos/{id}/commits` | 201 CommitResponse | |
   | `PUT /api/repos/{id}/branches/{branch...}` | 200 CommitResponse | branch may contain `/` |
   | `PUT /api/repos/{id}/protection/{branch...}` | 204 | empty `requiredStatuses` removes protection |
+  | `PUT /api/repos/{id}/archived` | 204 | body ArchiveRequest; B-ARCH1 (400 / 409 errors) |
   | `GET /api/repos/{id}/pulls/{number}` | 200 PullRequestInfo | 404 unknown PR |
   | `POST /api/repos/{id}/pulls/{number}/actions` | 200 PullRequestInfo; `delete` → 204 | B17 |
   | `GET /api/pulls?repo=<id>&state=<s>` | 200 []PullRequestInfo (`[]` when none) | repo 0/absent = all; state filters exactly |
@@ -826,8 +853,8 @@ type WebhookDelivery struct {
 
   | Route | Behavior |
   |---|---|
-  | `GET /repos/{o}/{r}` | 200 repo JSON (id, name, full_name, owner.login, default_branch, html_url, clone_url, private) |
-  | `GET /repos/{o}/{r}/pulls` | `state` (default `open`; `closed`; `all`), `head` (`owner:branch`), `base`; newest first; `per_page` default 30, max 100; `page`; Link header; list lag applies |
+  | `GET /repos/{o}/{r}` | 200 repo JSON (id, name, full_name, owner.login, default_branch, html_url, clone_url, private, `fork` (has a parent), `archived`) |
+  | `GET /repos/{o}/{r}/pulls` | `state` (default `open`; `closed`; `all`), `head` (B-GH8), `base`; newest first; `per_page` default 30, max 100; `page`; Link header; list lag applies |
   | `POST /repos/{o}/{r}/pulls` | body `{title, head, base, body}`; `head` may be `owner:branch` (owner must match, else 422); missing title/head/base or missing branch → 422 `Validation Failed`; head already contained in base → 422 `No commits between <base> and <head>`; open PR exists → 422 `A pull request already exists for <owner>:<head>.`; success 201 + `Location` |
   | `GET /repos/{o}/{r}/pulls/{n}` | 200 pull JSON or 404 |
   | `PATCH /repos/{o}/{r}/pulls/{n}` | `title`, `body`, `base`, `state` (`open`/`closed`); reopening a merged PR → 422 `state cannot be changed. The pull request has been merged.`; close emits `closed`, reopen emits `reopened`; reopen/retarget refresh |
@@ -858,11 +885,22 @@ type WebhookDelivery struct {
   conclusion → 422. Stored `State` = the status; 201 with check-run JSON (`id, head_sha, name, status,
   conclusion, details_url, external_id, started_at, completed_at, output, html_url`). PATCH updates the same
   fields with the same validation. List `commits/{ref}/check-runs` → `{total_count, check_runs}`.
+- **B-GH8** `head` filter of `GET …/pulls`: a value **without** `:` is ignored (every PR is listed, as on
+  GitHub). `owner:branch` names the head by owner: resolve it to a repository of the listed repository's fork
+  network — among GitHub repositories with the same network root whose owner equals `owner`
+  (case-insensitive), the one with the smallest depth, ties broken by the oldest (lowest ID). A PR matches only
+  when that resolved repository **is the listed repository** and the PR's source branch equals `branch`; when
+  the owner has no repository in the network, nothing matches. Consequence (issue #2371): for a fork owned by
+  its parent's owner, `head=<owner>:<branch>` on the fork's pulls list returns nothing (it names the parent's
+  branch), while on the parent it returns the parent's PR; listing the fork without `head` returns the fork's
+  PR. `head=<owner>:no-such-branch` → `[]`; `head=no-such-branch` → all open PRs.
 - **B-GH7** Pull JSON: `id, number, state` (`open`/`closed`), `merged` (bool), `merged_at`, `closed_at`,
   `created_at`, `updated_at`, `title, body, user.login, labels[{id,name,color}]`, `head`/`base`
   `{label:"<owner>:<branch>", ref, sha, repo}`, `html_url = <base>/<fullName>/pull/<n>`, `mergeable`:
   `null` when unknown/closed/merged, else `!conflicts`; `mergeable_state`: `dirty` (conflicts), `blocked`
   (required statuses missing), `clean`; `merge_commit_sha`: merge commit when merged, else the preview SHA.
+  `head.repo`/`base.repo` are the repo JSON of B-GH4 (including `archived`, which the GitHub provider reads
+  from `base.repo` to report an archived repository's open PR as closed).
 
 ### GitLab (`/api/v4`) (B-GL)
 
@@ -873,7 +911,7 @@ type WebhookDelivery struct {
   | Route | Behavior |
   |---|---|
   | `GET /user` | 200 `{id, username, name}` of the principal |
-  | `GET /projects/{id}` | 200 project JSON (`id, name, path, path_with_namespace, default_branch, web_url, http_url_to_repo, namespace{full_path}`) |
+  | `GET /projects/{id}` | 200 project JSON (`id, name, path, path_with_namespace, default_branch, web_url, http_url_to_repo, namespace{full_path}, archived`) |
   | `GET /projects/{id}/merge_requests` | `state` (`opened`, `closed`, `merged`, `all`), `source_branch`, `target_branch`, `labels` (all must match); newest first; `per_page` default 20, max 100; GitLab pagination headers; list lag applies |
   | `POST /projects/{id}/merge_requests` | `{title, source_branch, target_branch, description, labels}` (labels comma-separated string or array); missing fields → 400 `{"message":"title, source_branch, target_branch are missing"}` (listing only the missing ones); missing branch → 400 `{"message":{"source_branch":["does not exist"]}}` (or `target_branch`); duplicate open MR → 409 `{"message":["Another open merge request already exists for this source branch: !<iid>"]}`; new labels are created with color `#6699cc`; 201 MR JSON |
   | `GET /projects/{id}/merge_requests/{iid}` | 200 MR JSON |
@@ -1074,7 +1112,7 @@ type WebhookDelivery struct {
 
   | Route | Behavior |
   |---|---|
-  | `GET ` (repo) | repo JSON (`id, slug, name, project{key}, links.clone`) |
+  | `GET ` (repo) | repo JSON (`id, slug, name, project{key}, links.clone, archived`) |
   | `GET /pull-requests` | `state` (`OPEN` default, `DECLINED`, `MERGED`, `ALL`), `direction` (`INCOMING`/`OUTGOING`) with `at` (`refs/heads/x`), `order` (`NEWEST` default / `OLDEST`), `start`, `limit` (25 default, 1000 max); page `{size, limit, isLastPage, start, values, nextPageStart}`; list lag applies |
   | `POST /pull-requests` | `{title, description, fromRef{id}, toRef{id}}`; no title → 400; refs resolved (missing → 404/400 Bitbucket error); same branch → 409 `InvalidPullRequestTargetException`; open PR exists → 409 `DuplicatePullRequestException` with `existingPullRequest`; nothing to merge → 409 `EmptyPullRequestException`; 201 PR JSON |
   | `GET /pull-requests/{id}` | PR JSON |
@@ -1101,7 +1139,7 @@ type WebhookDelivery struct {
   `INPROGRESS`; commit must be a full 40-char SHA; stored as legacy in **every** repo containing the commit → 204.
 - **B-BBDC4** PR JSON: `id, version, title, description` (omitted when empty), `state` (`OPEN`/`DECLINED`/
   `MERGED`), `open, closed, createdDate, updatedDate, closedDate` (ms), `author{user{name}}`,
-  `fromRef`/`toRef` `{id:"refs/heads/<b>", displayId:<b>, latestCommit, repository{slug, project{key}}}`,
+  `fromRef`/`toRef` `{id:"refs/heads/<b>", displayId:<b>, latestCommit, repository{slug, project{key}, archived, ...}}`,
   `links.self[0].href`, `properties.mergeResult{outcome: CLEAN|UNKNOWN|CONFLICTED}` while open,
   `properties.mergeCommit{id, displayId:<11 chars>}` only when merged **and not squashed** (squash merges are
   read by the provider from the MERGED activity).
@@ -1109,6 +1147,36 @@ type WebhookDelivery struct {
   whose `parent` field equals `k` exactly (a build with key `k` but no `parent` does NOT match); the latest
   match by update time must be `SUCCESSFUL`. Legacy `/rest/build-status` entries never satisfy it. Missing →
   merge vetoed (B-BBDC2) with `detailedMessage` `Required builds without a successful build on the latest commit: <keys>`.
+
+### Archived repositories (B-ARCH)
+
+- **B-ARCH1** Admin `PUT /api/repos/{id}/archived` (`AdminClient.SetArchived`) sets or clears the flag. Only
+  github, gitlab, gitea, forgejo and bitbucketdatacenter model archiving; other providers → 400
+  `archiving is not modelled for <provider>`. Archiving (`true`) a Bitbucket DC repository that has an open PR →
+  409 `cannot archive repository because it has open pull requests` (flag unchanged). Unarchiving is always
+  allowed. Success → 204. `RepoInfo.Archived` and the provider repo JSON field `archived` (GitHub, GitLab,
+  Gitea/Forgejo, Bitbucket DC) report it.
+- **B-ARCH2** GitHub: every non-GET REST route of `/api/v3` (not the JWT app routes) whose `{owner}/{repo}`
+  path names an archived repository answers, after authentication and rate limiting, 403 GitHub error
+  `Repository was archived so is read-only.` — this includes closing (PATCH) and merging a PR, creating PRs,
+  labels and statuses. GET routes keep working.
+- **B-ARCH3** GitLab: every non-GET route of `/api/v4` on an archived project answers (after auth): path ending
+  in `/merge` → 401 `{"message":"401 Unauthorized"}`; any other → 403 `{"message":"403 Forbidden"}` (closing an
+  MR included). The project lookup runs first (unknown project → its usual 404).
+- **B-ARCH4** Gitea/Forgejo: only `POST …/pulls` (create) and `POST …/pulls/{index}/merge` are refused on an
+  archived repo: 423 provider error `<Repository <id>:<fullName>> is archived`. `PATCH …/pulls/{index}`
+  (including closing) still works.
+- **B-ARCH5** Bitbucket DC: creating a PR in an archived repository → 409 error with message
+  `The target repository is archived.` (no exceptionName), checked in the same critical section that would
+  create it; reopening a PR of an archived repository → the same 409, checked before the version check.
+- **B-ARCH6** Git smart HTTP: a receive-pack request (`/git-receive-pack`, or `info/refs?service=git-receive-pack`)
+  to an archived repository, after authentication and repository lookup, → 403 `repository is archived`
+  (text). Upload-pack (clone/fetch) is still served.
+- **B-ARCH7** Resulting provider behaviour the tests check: GitHub and GitLab providers' `Close` fails
+  (`Repository was archived so is read-only` / `403`), `Merge` fails, and `Get` reports the still-open server PR
+  as closed (it reports it open again after unarchiving); Gitea/Forgejo `Merge` fails, `Get` reports open, and
+  `Close` succeeds (server state `closed`); Bitbucket DC `Create` fails with an error containing
+  `repository is archived`.
 
 ### Git smart HTTP (B-GIT)
 
@@ -1217,8 +1285,14 @@ type WebhookDelivery struct {
 - **EX2** Out-of-band: `set-labels [a b]` → Labels `[a b]`; `hide` → provider FindOpen finds nothing; `show`;
   `merge` → State `merged`, provider Get reports merged with MergedTargetSHA = MergeCommitSHA; `delete` →
   provider Get reports not found, admin list empty.
-- **EX3** Azure completion: provider Merge → PR stays `active` with `CompletionQueued` until ≈CompletionDelay,
-  then `merged` with `MergedAt − CompletionRequestedAt ≥ CompletionDelay`.
+- **EX3** Azure completion: a raw `PATCH …/pullRequests/<id>` with `{"status":"completed","lastMergeSourceCommit":{"commitId":<head>}}`
+  → 200 with PR `status: active`; the PR stays `active` with `CompletionQueued` (and is reported open, and as the
+  open PR, by the provider) until ≈CompletionDelay, then `merged` with
+  `MergedAt − CompletionRequestedAt ≥ CompletionDelay` and a target tip ≠ the preview merge SHA. The promoter's
+  Azure provider `Merge` waits for the queued completion and returns the merge commit (= new target tip); with
+  `AzureAsyncCompletionFailures` a completion that fails later (conflict) makes it return an error containing
+  `could not be completed` and `merge conflicts` while the server PR stays active with `CompletionFailure` set
+  and `CompletionQueued` false.
 - **EX4** Push settles PR: SetBranch(target → PR head) → non-Azure PR `merged` with MergeCommitSHA = head;
   GitHub subscribers see `opened` and `closed` (merged=true) pull_request events. A hand-made `--no-ff` merge
   pushed over git → MergeCommitSHA = that merge commit.
@@ -1246,4 +1320,9 @@ type WebhookDelivery struct {
   gitea, forgejo) and label rejection (bitbucket, bitbucketdatacenter — providers without PR labels); git clone /
   fetch / push over smart HTTP with the provider's `gitauth` credentials; commit statuses reaching the native
   success state (GitHub check run `completed`/`success`, GitLab `success`, Azure `succeeded`, Bitbucket
-  `SUCCESSFUL`, Gitea/Forgejo `success`).
+  `SUCCESSFUL`, Gitea/Forgejo `success`); FindOpen of the oldest PR when 60 newer open PRs (other source
+  branches, same target) exist, so list pagination (B-ERR4 and the per-provider page sizes) must be served
+  correctly for every provider.
+- Held-out helpers in `quirks_test.go` (package `scmserver_test`): `forkFixture(ctx, parent *fixture) *fixture`
+  (CreateRepo with `ForkOf` and the parent's owner, name `<parent>-fork`), `githubGet(ctx, path string) (int, []byte)`
+  and `githubListPullNumbers(ctx, fullName, query string) []string`.

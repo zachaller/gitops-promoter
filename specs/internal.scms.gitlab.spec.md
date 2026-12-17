@@ -115,6 +115,8 @@ func buildStateToPhase(buildState gitlab.BuildStateValue) v1alpha1.CommitStatusP
 func mergedTargetSHA(mr *gitlab.MergeRequest) string                                // B16
 func (pr *PullRequest) updateMergeRequestLabels(ctx context.Context, prObj v1alpha1.PullRequest, labelNames []string, add bool) error
 func (pr *PullRequest) ensureProjectLabels(ctx context.Context, repo *v1alpha1.GitRepository, labelNames []string) error
+// projectArchived reports whether the repository's project (or a group above it) is archived — B24.
+func (pr *PullRequest) projectArchived(ctx context.Context, repo *v1alpha1.GitRepository) (bool, error)
 ```
 
 ## Behavior
@@ -186,7 +188,10 @@ Merge/Get → `failed to convert MR number to int64: %w`. Every call with a resp
 - **B18** `Get`: `GET /projects/{id}/merge_requests/{iid}`; op `get`; 404 → zero result, nil error;
   other error → `failed to get merge request: %w`; nil MR → zero result. `state` `merged` →
   `PullRequestMerged` with `MergedTargetSHA = mergedTargetSHA(mr)` and `MergedAt = merged_at` (if
-  set); `closed` → `PullRequestClosed`; anything else → `PullRequestOpen`. `Found=true`.
+  set); `closed` → `PullRequestClosed`; anything else (open) → read the project (B24): error returned
+  as is (no result); archived → `PullRequestClosed` (GitLab refuses to close an MR in an archived
+  project with 403, so the controller finishes deletion without `Close`); else `PullRequestOpen`.
+  `Found=true`. The project is read only for an open MR.
 - **B19** `GetUrl`: GitRepository lookup, then `FormatMergeRequestUrl(pr.client, repo.Spec.GitLab, prObj.Status.ID)`.
 - **B20** `FormatMergeRequestUrl`: with `u = client.BaseURL()` (a `*url.URL`, e.g. `https://gitlab.example.com/api/v4/`)
   → `<u.Scheme>://<u.Host>/<Namespace>/<Name>/-/merge_requests/<prID>`. Namespace may contain slashes
@@ -204,6 +209,12 @@ Merge/Get → `failed to convert MR number to int64: %w`. Every call with a resp
   For each requested name not present: `POST /projects/{id}/labels` with `name` and
   `color = scms.AutoCreatedLabelColorHex` (`"#00254a"`); op `create-label`; a 409 response is
   treated as success (already exists); other error → `failed to create project label "<name>": %w`.
+
+- **B24** `projectArchived`: `GET /projects/{id}` (`Projects.GetProject(ProjectID, nil)`); the call,
+  when it has a response, is recorded with api `metrics.SCMAPIProvider` (not `PullRequest`), op
+  `get`, the response status and nil rate limit; error → `failed to get project: %w`; returns
+  `project != nil && project.archived` (GitLab sets `archived` also when a parent group is archived;
+  the MR payload does not carry it).
 
 ## Literals
 

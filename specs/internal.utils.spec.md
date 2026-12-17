@@ -11,6 +11,7 @@ implements:
   - internal/utils/environments.go
   - internal/utils/http_tls.go
   - internal/utils/labels.go
+  - internal/utils/ownerindex.go
   - internal/utils/scheme.go
   - internal/utils/status_apply.go
   - internal/utils/template.go
@@ -22,6 +23,7 @@ tests:
   - internal/utils/environments_test.go
   - internal/utils/fuzz_test.go
   - internal/utils/labels_test.go
+  - internal/utils/ownerindex_test.go
   - internal/utils/suite_test.go
   - internal/utils/template_test.go
   - internal/utils/tls_config_test.go
@@ -42,7 +44,8 @@ Grab-bag of helpers used by every controller: deterministic Kubernetes-safe name
 `HandleReconciliationResult` deferred status writer (status Server-Side Apply with a conditions-only
 fallback, Ready condition and events), Ready-condition inheritance, ScmProvider/Secret lookup from a
 GitRepository, the shared helpers that gate controllers use to create and garbage-collect their child
-CommitStatuses, a process-wide TLS policy (CLI flags) and a sanitized text/template renderer.
+CommitStatuses, the controller-owner-UID cache field index used to list a parent's children, a
+process-wide TLS policy (CLI flags) and a sanitized text/template renderer.
 
 ## API
 
@@ -124,6 +127,8 @@ func TruncateStringFromBeginning(str string, length int) string    // B2
 func KubeSafeUniqueName(name string) string                        // B3
 func KubeSafeLabel(name string) string                             // B4
 func GetPullRequestName(repoOwner, repoName, pcProposedBranch, pcActiveBranch string) string // B5
+func PullRequestName(gitRepo *promoterv1alpha1.GitRepository, proposedBranch, activeBranch string) (string, error)       // B9
+func LegacyPullRequestName(gitRepo *promoterv1alpha1.GitRepository, proposedBranch, activeBranch string) (string, error) // B9
 func GetChangeTransferPolicyName(promotionStrategyName, environmentBranch string) string     // B6
 func ChangeTransferPolicyNameForEnvironment(promotionStrategyName, environmentBranch string) string // B6
 func GetChangeTransferPolicyHistoryName(ctpName string) string     // B7
@@ -131,12 +136,11 @@ func StampInstanceIDLabel(labels map[string]string) map[string]string // B8
 
 // ---- PromotionStrategy / CTP helpers ----
 
-func GetEnvironmentByBranch(promotionStrategy promoterv1alpha1.PromotionStrategy, branch string) (int, *promoterv1alpha1.Environment) // B10
+func GetEnvironmentByBranch(promotionStrategy *promoterv1alpha1.PromotionStrategy, branch string) (int, *promoterv1alpha1.Environment) // B10
 func GetApplicableEnvironments(ps *promoterv1alpha1.PromotionStrategy, key string, reportOn string) []promoterv1alpha1.Environment // B11
 func UpsertChangeTransferPolicyList(slice []promoterv1alpha1.ChangeTransferPolicy, insertList ...[]promoterv1alpha1.ChangeTransferPolicy) []promoterv1alpha1.ChangeTransferPolicy // B12
 func UpsertChangeTransferPolicy(policies []promoterv1alpha1.ChangeTransferPolicy, policy promoterv1alpha1.ChangeTransferPolicy) []promoterv1alpha1.ChangeTransferPolicy // B12
 func AreCommitStatusesPassing(commitStatuses []promoterv1alpha1.ChangeRequestPolicyCommitStatusPhase) bool // B13
-func EnqueueChangeTransferPolicies(ctx context.Context, enqueueCTP func(namespace, name string), ps *promoterv1alpha1.PromotionStrategy, transitionedBranches []string, logReason string) // B14
 
 // ---- gate CommitStatus helpers ----
 
@@ -160,6 +164,19 @@ func UpsertCommitStatus(ctx context.Context, c client.Client, p UpsertCommitStat
 func CleanupOrphanedCommitStatuses(ctx context.Context, c client.Client, recorder events.EventRecorder, owner client.Object, validCommitStatuses []*promoterv1alpha1.CommitStatus) error // B55
 func GateEnvironmentCommitStatusFromCommitStatus(cs *promoterv1alpha1.CommitStatus) promoterv1alpha1.GateEnvironmentCommitStatus // B56
 func GateEnvironmentCommitStatusDescription(branch string, phase promoterv1alpha1.CommitStatusPhase, pendingReason string) string // B57
+
+// ---- controller-owner field index ----
+
+// ControllerOwnerUIDField is the cache field index mapping an object to the UID of its controller
+// owner reference (B58).
+const ControllerOwnerUIDField = ".metadata.ownerReferences.controllerUID"
+
+// ControllerOwnerUIDIndexValues is the client.IndexerFunc for ControllerOwnerUIDField (B58).
+func ControllerOwnerUIDIndexValues(obj client.Object) []string
+
+// RegisterControllerOwnerUIDFieldIndex registers ControllerOwnerUIDField for obj's type on indexer,
+// at most once per (indexer, type) pair (B59).
+func RegisterControllerOwnerUIDFieldIndex(ctx context.Context, indexer client.FieldIndexer, obj client.Object) error
 
 // ---- scheme ----
 
@@ -226,7 +243,9 @@ func (p processTLSPolicy) empty() bool
   The result is always a valid DNS-1123 subdomain ending in `-<hex>`. Deterministic: callers and tests
   compute expected names by calling this function.
 - **B4** `KubeSafeLabel(name)`: `""` → `""`; replace runs of non-`[a-zA-Z0-9]` with `-` (case kept), keep
-  the last 63 runes (B2), then strip leading `-` characters.
+  the last 63 runes (B2), then strip leading **and trailing** `-` characters (`strings.Trim(s, "-")`), so the
+  result is always a valid label value. E.g. `env_` → `env`, `feature-` → `feature`,
+  `environment/dev/` → `environment-dev`, `strings.Repeat("a", 70) + "/prod_"` → 57 `a`s + `-prod`.
 - **B5** `GetPullRequestName(owner, repo, proposed, active)` = `<owner>-<repo>-<proposed>-<active>` (no sanitizing).
 - **B6** `GetChangeTransferPolicyName(ps, branch)` = `<ps>-<branch>`;
   `ChangeTransferPolicyNameForEnvironment(ps, branch)` = `KubeSafeUniqueName(GetChangeTransferPolicyName(ps, branch))`.
@@ -236,11 +255,29 @@ func (p processTLSPolicy) empty() bool
 - **B8** `StampInstanceIDLabel(labels)`: nil → new empty map. If `settings.ControllerInstanceID()` is
   non-nil set `labels["promoter.argoproj.io/instance-id"] = *id` (mutating and returning the same map);
   otherwise return the map unchanged. Never returns nil.
+- **B9** `PullRequestName(gitRepo, proposed, active)` and `LegacyPullRequestName(gitRepo, proposed, active)`
+  name the PullRequest that promotes `proposed` into `active`:
+  - owner/repo come from the first set SCM in `gitRepo.Spec`, checked in this order: GitHub
+    (`Owner`, `Name`), GitLab (`Namespace`, `Name`), Forgejo (`Owner`, `Name`), Gitea (`Owner`, `Name`),
+    Fake (`Owner`, `Name`), BitbucketCloud (`Owner`, `Name`), BitbucketDataCenter (`Project`, `Name`),
+    AzureDevOps (`Project`, `Name`). None set → `("", error)` with message `unsupported git repository type`.
+  - `LegacyPullRequestName` = `KubeSafeUniqueName(GetPullRequestName(owner, repo, proposed, active))`
+    (the name used before PullRequestName existed; callers use it to adopt old PullRequests).
+  - `PullRequestName` = the same algorithm as B3 with a different hash input: stem
+    `s` = B3 step 1 applied to `GetPullRequestName(owner, repo, proposed, active)`; the FNV-1a 32-bit hash
+    is computed over the bytes of `gitRepo.Name + ":" + proposed + ":" + active` (branches **unsanitized**,
+    GitRepository object name, not the SCM owner/repo); then B3 steps 3–5 (trim, budget truncate, `x`
+    fallback) produce `<stem>-<hash>`. So the readable stem (everything before the last `-`) equals the
+    legacy one, only the hash differs, and promotions that collide under the legacy name (branches
+    differing only by `/` vs `-` or by case, same owner/repo on different GitRepository objects, shifted
+    owner/repo or branch boundaries) get different names. The result is a DNS-1123 subdomain ending in
+    `-<lowercase hex>` even for very long branches. E.g. GitHub `argoproj/gitops-promoter`,
+    `environment/dev-next` → `environment/dev`: stem `argoproj-gitops-promoter-environment-dev-next-environment-dev`.
 
 ### PromotionStrategy and CTP helpers
 
-- **B10** `GetEnvironmentByBranch`: index and pointer to a **copy** of the first environment whose Branch
-  matches; `(-1, nil)` when none.
+- **B10** `GetEnvironmentByBranch(ps, branch)` (ps passed by pointer): index and pointer to a **copy** of the
+  first environment in `ps.Spec.Environments` whose Branch matches; `(-1, nil)` when none.
 - **B11** `GetApplicableEnvironments(ps, key, reportOn)`: when `reportOn == "active"`
   (`constants.CommitRefActive`) use `ps.Spec.ActiveCommitStatuses` and each environment's
   `ActiveCommitStatuses`; for any other value (including `"proposed"` and `""`) use the
@@ -251,9 +288,6 @@ func (p processTLSPolicy) empty() bool
   in place, else append. `UpsertChangeTransferPolicyList` applies it for each policy of each list in
   order (later copies win; same name in different namespaces stays separate).
 - **B13** `AreCommitStatusesPassing`: true iff every element's `Phase == "success"` (empty slice → true).
-- **B14** `EnqueueChangeTransferPolicies`: for each branch in order compute
-  `KubeSafeUniqueName(GetChangeTransferPolicyName(ps.Name, branch))` and call
-  `enqueueCTP(ps.Namespace, name)`; when `enqueueCTP` is nil, log and skip (no panic). Logs include logReason.
 
 ### Ready condition and status writing
 
@@ -270,7 +304,14 @@ func (p processTLSPolicy) empty() bool
     ObservedGeneration: obj.GetGeneration(), LastTransitionTime: now}`;
   - if `*err != nil` it is replaced by `{Type: Ready, Status: False, Reason: ReconciliationError,
     Message: "Reconciliation failed: " + (*err).Error(), ObservedGeneration: generation}`.
-  It is written into obj's conditions with `meta.SetStatusCondition`.
+  **lastTransitionTime preservation**: let `prev` = `*previousReady` (nil when `previousReady` is nil). When
+  `prev != nil`, `prev.Status == cond.Status` and `prev.LastTransitionTime` is non-zero, the condition's
+  LastTransitionTime is replaced by `prev.LastTransitionTime` (so an unchanged status keeps its stored
+  timestamp and the status write is a no-op for the timestamp; Reason/Message changes do not reset it). The
+  result is a fresh copy. It is then written into obj's conditions **exactly as given**: remove any existing
+  Ready condition first, then `meta.SetStatusCondition` (so a Ready set earlier in this reconcile, e.g. by
+  B29, cannot keep its own timestamp; a zero LastTransitionTime — the error case with no preserved time —
+  becomes the current time in the slice).
 - **B24** Before building the patch: `obj.SetStatusInstanceID(settings.ControllerInstanceID())` and
   `obj.SetObservedGeneration(obj.GetGeneration())`. Then build the **full** status apply configuration
   (B32) and `c.Status().Patch(ctx, obj, ApplyPatch{cfg}, client.FieldOwner(fieldOwner), client.ForceOwnership)`.
@@ -283,7 +324,8 @@ func (p processTLSPolicy) empty() bool
   1. fallback owner = `fieldOwner + "-fallback"`;
   2. set Ready = `{Status: False, Reason: ReconciliationError, ObservedGeneration: generation, Message:
      "Reconciliation failed: <err>"}` when `*err != nil`, else
-     `"Reconciliation succeeded but failed to apply status: <patchErr>"`;
+     `"Reconciliation succeeded but failed to apply status: <patchErr>"`, with the same lastTransitionTime
+     preservation against `*previousReady` and the same remove-then-set write as B23;
   3. build the conditions-only configuration (B32) — it contains **only** `status.conditions` (no
      `observedGeneration`, no other field). Build failure → `*err` =
      `failed to apply status (<patchErr>), and building conditions-only apply configuration also failed: <buildErr>`
@@ -308,11 +350,9 @@ func (p processTLSPolicy) empty() bool
   a transition is a different Status or a different Reason (message-only changes are not transitions).
   Event: `recorder.Eventf(obj, nil, eventType, condition.Reason, "Reconciling", condition.Message)` with
   eventType `Warning` when Status is False, else `Normal`.
-  - **B28.1** "condition" is the B23 condition (B25) or the fallback condition (B27.5). In the original,
-    when the reconciler left its own Ready (B23 first case) and `*err` is nil, the condition pointer
-    aliases the conditions slice, which the patch response decodes into, so the event reads the
-    server-returned Ready. Its Status, Reason and Message equal what was applied, so a rewrite MAY read
-    the computed condition instead.
+  - **B28.1** "condition" is the B23 condition (B25) or the fallback condition (B27.5), i.e. the
+    computed copy (after lastTransitionTime preservation), not the slice entry the patch response
+    decodes into.
 - **B29** `InheritNotReadyConditionFromObjects(parent, reason, children...)`: sort a **copy** of the
   children by name; for the first child that matches one of these, set the parent's Ready condition
   (`meta.SetStatusCondition`, overriding any existing one) to `{Type: Ready, Reason: reason,
@@ -394,8 +434,10 @@ func (p processTLSPolicy) empty() bool
   field so the API default applies). Returns the patched object (filled from the response). Error →
   `failed to apply CommitStatus: <err>`.
 - **B55** `CleanupOrphanedCommitStatuses(c, recorder, owner, valid)`: list CommitStatuses in the owner's
-  namespace with label `<B52 key> = KubeSafeLabel(owner.GetName())` (error →
-  `failed to list CommitStatus resources: <err>`). For each item not in the valid name set (nil entries
+  namespace with **both** `client.MatchingFields{ControllerOwnerUIDField: string(owner.GetUID())}` (B58) and
+  label `<B52 key> = KubeSafeLabel(owner.GetName())` (error → `failed to list CommitStatus resources: <err>`).
+  `c` must therefore be backed by a cache (or fake client) with ControllerOwnerUIDField registered for
+  CommitStatus; a CommitStatus controlled by owner but lacking the gate label is not listed and is kept. For each item not in the valid name set (nil entries
   ignored) and controlled by owner (`metav1.IsControlledBy`, i.e. controller owner ref with owner's UID):
   delete it (NotFound ignored; other error → `failed to delete orphaned CommitStatus "<name>": <err>`)
   and emit `recorder.Eventf(owner, nil, "Normal", "OrphanedCommitStatusDeleted", "CleaningOrphanedResources",
@@ -405,6 +447,21 @@ func (p processTLSPolicy) empty() bool
 - **B57** `GateEnvironmentCommitStatusDescription(branch, phase, pendingReason)`: phase `pending` →
   pendingReason if non-empty else `<branch> - waiting for upstream environments`; any other phase →
   `<branch> - all dependent environments promoted and successful`.
+
+### Controller-owner field index
+
+- **B58** `ControllerOwnerUIDIndexValues(obj)`: when `metav1.GetControllerOf(obj)` returns a reference with a
+  non-empty UID → `[]string{string(ref.UID)}`; otherwise (no owner references, only non-controller owners,
+  empty UID) → `nil`. With several owner references, only the one with `controller: true` counts.
+- **B59** `RegisterControllerOwnerUIDFieldIndex(ctx, indexer, obj)` calls
+  `indexer.IndexField(ctx, obj, ControllerOwnerUIDField, ControllerOwnerUIDIndexValues)` the first time it is
+  called for a given (indexer value, `reflect.TypeOf(obj)`) pair and returns nil without calling IndexField
+  on every later call with the same pair (several controllers' SetupWithManager register it on the same
+  manager; the informer rejects duplicate index names). Different indexers or different object types each
+  register once. IndexField error → `failed to set field index <ControllerOwnerUIDField> for <type>: <err>`
+  (wrapped) and the pair is **not** remembered. When the indexer's dynamic type is not comparable (cannot be a
+  map key) it registers directly every time. Example: indexer A with CommitStatus twice and
+  ChangeTransferPolicy once, indexer B with CommitStatus once → A sees 2 IndexField calls, B sees 1.
 
 ### Scheme and templates
 
@@ -464,7 +521,7 @@ func (p processTLSPolicy) empty() bool
   `applying only the Ready condition also failed`, `Reconciliation succeeded but failed to apply status`,
   `Reconciliation failed`, the three InheritNotReady messages, `ClusterScmProvider support is disabled`,
   `TLS 1.3 cipher suites are not configurable in Go`, `insecure cipher suite "<name>"`,
-  `unsupported TLS version`. All composed errors keep the original errors wrapped (`%w`) where B27 says so.
+  `unsupported TLS version`, `unsupported git repository type` (B9). All composed errors keep the original errors wrapped (`%w`) where B27 says so.
 
 ## Literals
 
@@ -478,17 +535,24 @@ func (p processTLSPolicy) empty() bool
 | gate label key | `promoter.argoproj.io/<stem>-commit-status` |
 | env / key / instance labels | `promoter.argoproj.io/environment`, `promoter.argoproj.io/commit-status`, `promoter.argoproj.io/instance-id` |
 | CTPH suffix | `-history` |
+| owner index field | `.metadata.ownerReferences.controllerUID` (`ControllerOwnerUIDField`) |
+| PullRequestName error | `unsupported git repository type` |
+| PullRequestName hash input | `<GitRepository name>:<proposed>:<active>` |
 | name limit / label limit | 253 / 63 |
 
 ## State and Concurrency
 
 - **S1** Process-wide state: the scheme (built once), the TLS policy (guarded by a RWMutex), the sanitized
-  template func map (built at init). `ApplyProcessTLSConfig` and `SetProcessTLSSettings` may run concurrently.
+  template func map (built at init), and the set of (indexer, object type) pairs already registered by
+  B59 (guarded by a mutex; never cleared). `ApplyProcessTLSConfig` and `SetProcessTLSSettings` may run
+  concurrently, as may `RegisterControllerOwnerUIDFieldIndex` calls.
 
 ## Side Effects
 
 - **X1** `HandleReconciliationResult`: status SSA patches on the object and Kubernetes events (B28).
-- **X2** `UpsertCommitStatus` (SSA patch), `CleanupOrphanedCommitStatuses` (deletes + events).
+- **X2** `UpsertCommitStatus` (SSA patch), `CleanupOrphanedCommitStatuses` (indexed list, deletes + events).
+- **X4** `RegisterControllerOwnerUIDFieldIndex` registers a field index on the given indexer (normally
+  `mgr.GetFieldIndexer()`).
 - **X3** `ConfigureDefaultHTTPTransport` replaces `http.DefaultTransport`.
 
 ## Examples
@@ -508,7 +572,8 @@ func (p processTLSPolicy) empty() bool
 - File split, helper names and log messages (but the test files define `splitCipherSuites` and
   `cipherSupportsVersionAtMost` in package `utils`, so implementation files MUST NOT declare those names).
 - How the status apply configuration is dispatched (type switch or map), as long as B32's output matches.
-- Whether `KubeSafeUniqueName` uses a precompiled regexp.
+- Whether `KubeSafeUniqueName` uses a precompiled regexp, and how B3 and B9 share code.
+- How B59 remembers registrations (map key shape), as long as the call counts match.
 
 ## Notes
 

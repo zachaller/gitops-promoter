@@ -282,6 +282,8 @@ Reconcile order (each step runs only if the previous ones did not return):
   ```
 - Test helpers used by this unit's tests but defined elsewhere: `changeTransferPolicyNameForRevert`,
   `deleteRestoreActiveCommitsForPolicy`, `fetchPromotionHistoryNote` (CTP unit tests/impl),
-  `restoreActiveBranchViaGit`, `unblockRestoreViaGit` (suite_test.go). Integration tests in this file
+  `restoreActiveBranchViaGit`, `unblockRestoreViaGit` (suite_test.go), and `scmTarget.prName`
+  (scmtarget_test.go; returns the PullRequest object name `utils.PullRequestName(...)` directly, so the
+  development PR key is `{scmTarget.prName(gitRepo, proposed, active), "default"}`). Integration tests in this file
   also rely on the CTP controller adopting replacement RACs and refusing to re-promote the blocked dry
   SHA; that behavior is specified in [[internal.controller--changetransferpolicy]].

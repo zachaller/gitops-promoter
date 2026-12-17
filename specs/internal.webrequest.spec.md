@@ -104,9 +104,10 @@ type HTTPResponse struct {
 	StatusCode int
 }
 
-// HTTPEXecutor performs the HTTP round-trip (render, auth, transport) for td.
+// HTTPEXecutor performs the HTTP round-trip (auth, transport) for a request the engine already rendered
+// (B27). The executor MUST NOT re-render templates: status lastRequest.url is the URL passed here.
 type HTTPEXecutor interface {
-	Execute(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, td TemplateData) (HTTPResponse, error)
+	Execute(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, rendered RenderedHTTPRequest) (HTTPResponse, error)
 }
 
 // CommitStatusEmitter creates or updates one CommitStatus per environment per reconcile.
@@ -141,10 +142,10 @@ type Reconciler struct {
 func NewReconciler(httpExec HTTPEXecutor, commitEmitter CommitStatusEmitter) *Reconciler
 
 // Context=environments reconcile (B40–B49).
-func (r *Reconciler) ReconcileWebRequestCommitStatusEnvironments(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, ps *promoterv1alpha1.PromotionStrategy, namespaceMeta NamespaceMetadata) (commitStatuses []*promoterv1alpha1.CommitStatus, transitionedBranches []string, requeueAfter time.Duration, err error)
+func (r *Reconciler) ReconcileWebRequestCommitStatusEnvironments(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, ps *promoterv1alpha1.PromotionStrategy, namespaceMeta NamespaceMetadata) (commitStatuses []*promoterv1alpha1.CommitStatus, requeueAfter time.Duration, err error)
 
 // Context=promotionstrategy reconcile (B50–B58).
-func (r *Reconciler) ReconcileWebRequestCommitStatusPromotionStrategy(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, ps *promoterv1alpha1.PromotionStrategy, namespaceMeta NamespaceMetadata) (commitStatuses []*promoterv1alpha1.CommitStatus, transitionedBranches []string, requeueAfter time.Duration, err error)
+func (r *Reconciler) ReconcileWebRequestCommitStatusPromotionStrategy(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, ps *promoterv1alpha1.PromotionStrategy, namespaceMeta NamespaceMetadata) (commitStatuses []*promoterv1alpha1.CommitStatus, requeueAfter time.Duration, err error)
 
 // ---- Expression evaluator ----
 
@@ -171,9 +172,10 @@ type expressionCacheKey struct {
 }
 
 // compileCache is a mutex-guarded github.com/golang/groupcache/lru cache of *vm.Program.
+// Both get and put take the exclusive lock (lru.Get mutates recency state; see S1).
 type compileCache struct {
 	lru *lru.Cache
-	mu  sync.RWMutex
+	mu  sync.Mutex
 }
 
 func newCompileCache(maxEntries int) *compileCache                      // maxEntries < 1 → maxCompiledExpressionCacheEntries
@@ -306,12 +308,18 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 - **B26** Not firing ("carry forward"): env = `enrichWhenExprEnv(Success.When, successWhenExprData(td,
   nil))` (error → `failed to evaluate success.when.variables: %w`); successVariables = env["Variables"]
   if a map; phase via B10/B11 according to context (error → `failed to evaluate success.when expression: %w`);
-  success output via B28. LastRequestTime, LastResponseStatusCode and ResponseOutput are carried over
-  unchanged from the previous status.
+  success output via B28. The previous status's `lastRequest` (`method`, `url`, `time`,
+  `responseStatusCode`) and ResponseOutput are carried over unchanged (B42 state).
 - **B27** Firing: first `EvaluateHTTPRequestVariables(Spec.HTTPRequest.HTTPRequestVariables, td)` (error →
-  `failed to evaluate httpRequestVariables: %w`) and set `td.HTTPRequestVariables`; then
-  `exec.Execute(ctx, wrcs, td)` (error → `HTTP request execution: %w`, propagated to the caller
-  unchanged). With the response: LastRequestTime = now, LastResponseStatusCode = response.StatusCode.
+  `failed to evaluate httpRequestVariables: %w`) and set `td.HTTPRequestVariables`; then render the
+  request once with `BuildRenderedHTTPRequestFromTemplates(wrcs, td)` (B30–B34; error →
+  `failed to render HTTP request: %w`, no `Execute` call — e.g. an empty or invalid method fails here, so
+  specs used with a firing request MUST carry a valid method and URL); then
+  `exec.Execute(ctx, wrcs, rendered)` (error → `HTTP request execution: %w`, propagated to the caller
+  unchanged). With the response: last request time = now, last response status code = response.StatusCode,
+  last request URL = `rendered.URL`, last request method = `rendered.Method`. Errors of the response
+  evaluation below (response data, success.when.variables, validation, success output) are additionally
+  wrapped `failed to evaluate httpResponse for status: %w`.
   If `Mode.Trigger != nil && Mode.Trigger.Response != nil`, run `evaluateResponseDataExpression(
   Trigger.Response.Output.Expression, response)` (error → `failed to evaluate response data expression: %w`),
   JSON-marshal the map as the new ResponseOutput and also set `td.ResponseOutput` to it. Otherwise the
@@ -348,7 +356,7 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
   in applicable order, starting from a non-nil empty slice (so zero applicable envs leaves `[]`, which
   serializes like nil). In both contexts every `EmitCommitStatus` call passes
   `ps.Spec.RepositoryReference.Name` as `repositoryRefName`.
-- **B42** Previous state per branch: Phase, LastRequestTime, LastResponseStatusCode, ResponseOutput,
+- **B42** Previous state per branch: Phase, `LastRequest.{Time, ResponseStatusCode, URL, Method}`, ResponseOutput,
   SuccessOutput, LastSuccessfulSha, and TriggerOutput/ResponseOutput/SuccessOutput unmarshalled to maps
   (unmarshal errors are logged and leave the map nil). td = `{Branch, Phase: previous phase,
   PromotionStrategy: ps, WebRequestCommitStatus: snapshot, NamespaceMetadata, TriggerOutput,
@@ -365,10 +373,10 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 - **B44** Otherwise decide (B25; error → `trigger decision for environment "<b>": %w`) and fire or carry
   forward (B26/B27; errors returned as is).
 - **B45** LastSuccessfulSha := reported SHA when the new phase is `success`, else keep the previous
-  value. A branch is "transitioned" when the previous phase ≠ `success` and the new phase = `success`
-  (returned in order).
-- **B46** Append `{Branch, ReportedSha, LastSuccessfulSha, Phase, LastRequestTime,
-  LastResponseStatusCode, TriggerOutput: JSON(newTriggerData) or nil, ResponseOutput, SuccessOutput}`.
+  value. (The engine does not report phase transitions; callers compare phases themselves.)
+- **B46** Append `{Branch, ReportedSha, LastSuccessfulSha, Phase, LastRequest:
+  WebRequestCommitStatusLastRequest{Method, URL, Time, ResponseStatusCode} (from B26/B27: this request's values
+  when fired, else the previous ones), TriggerOutput: JSON(newTriggerData) or nil, ResponseOutput, SuccessOutput}`.
   Note TriggerOutput is nil when no trigger output expression ran this reconcile (it is NOT carried).
 - **B47** Emit with td' = td with ResponseOutput / TriggerOutput / SuccessOutput replaced by the new
   values when non-nil (and JSON decodes to a non-nil map), `Phase` = new phase, `TriggerVariables`,
@@ -377,15 +385,15 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 - **B48** On any error after B41, before returning, `Status.Environments` MUST be completed with the
   previous status entries of applicable branches not yet appended (in applicable order), so HTTP
   dedupe/trigger state of unreached environments is not lost.
-- **B49** Success returns (commitStatuses in applicable order, transitioned, B29 requeue, nil).
+- **B49** Success returns (commitStatuses in applicable order, B29 requeue, nil).
 
 ### Context = promotionstrategy
 
 - **B50** If there are no applicable envs: set `Status.Environments = nil`,
-  `Status.PromotionStrategyContext = nil`, return (nil, nil, 0, nil).
+  `Status.PromotionStrategyContext = nil`, return (nil, 0, nil).
 - **B51** Resolve SHAs as B40 (wrapped `failed to resolve current SHAs (context=promotionstrategy): %w`).
   Previous state comes from `Status.PromotionStrategyContext`: Phase = `aggregatePhase` of its
-  PhasePerBranch, PhasePerBranch map, LastRequestTime, LastResponseStatusCode, outputs (as B42).
+  PhasePerBranch, PhasePerBranch map, `LastRequest.{Time, ResponseStatusCode, URL, Method}`, outputs (as B42).
   - **B51.1** When `Status.PromotionStrategyContext` is nil the previous state is the zero value
     (Phase `""`, PhasePerBranch nil), so B53's td.Phase and B55's previous resolved phase are `""`.
     Only a non-nil context with an empty PhasePerBranch gives `aggregatePhase(nil)` = `pending`.
@@ -394,23 +402,22 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
   `success` and the last successful SHA equals the current SHA: build base td `{Phase: "success",
   Branch: "", ps, snapshot, ns, previous outputs}`, compute SuccessVariables once as in B43, emit
   `success` for each env with td.Branch set to that env; then `Status.Environments = nil`, context =
-  copy of the previous; return (statuses, nil, requeue, nil). Emit error →
+  copy of the previous; return (statuses, requeue, nil). Emit error →
   `failed to upsert CommitStatus for skipped environment "<b>" (context=promotionstrategy): %w`.
 - **B53** Otherwise one shared td with `Branch: ""` and previous aggregate phase; decide (error →
   `trigger decision (context=promotionstrategy): %w`) and fire or carry forward once (B26/B27, using B11).
 - **B54** Last successful SHAs: start from the previous context's `LastSuccessfulShas`; for each
   applicable branch whose resolved phase (B23 with the result's default and per-branch map) is
   `success`, set it to the current SHA.
-- **B55** Transitioned: branches whose previous resolved phase (B23 with previous aggregate phase and
-  previous PhasePerBranch) ≠ `success` and new resolved phase = `success`.
+- **B55** (No transition list is computed or returned; callers compare per-branch phases themselves.)
 - **B56** Before emitting, set `Status.Environments = nil` and `Status.PromotionStrategyContext =
-  {PhasePerBranch: entries for every applicable branch (B24) sorted by branch, LastRequestTime,
-  LastResponseStatusCode, TriggerOutput: JSON(newTriggerData) or nil, ResponseOutput, SuccessOutput,
+  {PhasePerBranch: entries for every applicable branch (B24) sorted by branch, LastRequest:
+  {Method, URL, Time, ResponseStatusCode} (as B46), TriggerOutput: JSON(newTriggerData) or nil, ResponseOutput, SuccessOutput,
   LastSuccessfulShas: sorted by branch, nil when empty}` — so a failing emit still records that the
   request was sent.
 - **B57** Emit per applicable env with td' (as B47) where Branch = env branch and Phase = that branch's
   resolved phase. Emit error → `failed to upsert CommitStatus for environment "<b>" (context=promotionstrategy): %w`.
-- **B58** Success returns (statuses, transitioned, B29 requeue, nil).
+- **B58** Success returns (statuses, B29 requeue, nil).
 
 ## Literals
 
@@ -423,7 +430,9 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 ## State and Concurrency
 
 - **S1** `defaultExpressionEvaluator` is a package-level singleton used by both reconcile methods; its
-  cache is shared across goroutines and MUST be safe for concurrent use.
+  cache is shared across goroutines and MUST be safe for concurrent use. `compileCache.get` MUST take the
+  exclusive lock (not a read lock), because `lru.Get` moves the entry to the front; a test runs 8 goroutines
+  doing interleaved `get`/`put` on a `newCompileCache(8)` holding 4 keys (every `get` must hit) under `-race`.
 - **S2** The reconcile methods mutate only `wrcs.Status`; everything else is read-only.
 
 ## Examples
@@ -439,14 +448,12 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
   staging emit fails → error returned and `Status.Environments` still has 3 entries; third reconcile
   sends none.
 - **EX3** Promotionstrategy polling: first reconcile sends 1 request and an emit fails → error; the next
-  reconcile (within the interval) sends no request because LastRequestTime was recorded (B56).
+  reconcile (within the interval) sends no request because `lastRequest.time` was recorded (B56).
+- **EX4** The tests' WRCS fixtures that fire a request set `httpRequest.methodTemplate: GET` and
+  `urlTemplate: https://example.com`; the test executors' `Execute(ctx, wrcs, RenderedHTTPRequest)` ignore
+  the rendered request and return a canned `HTTPResponse` (200).
 
 ## Freedom
 
 - File split, helper names other than those in the API block, log wording and verbosity.
 - Internal representation of the previous state.
-
-## Notes
-
-- `compileCache.get` in the original takes only a read lock although `lru.Get` mutates; a rewrite
-  should use an exclusive lock.

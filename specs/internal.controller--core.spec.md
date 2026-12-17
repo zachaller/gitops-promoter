@@ -268,13 +268,48 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
 ## Notes
 
 - Shared test scaffolding (owned here, restored verbatim during rewrites) relies on other units'
-  public shapes: reconciler structs with exported fields `Client`, `Scheme`, `Recorder`, `SettingsMgr`,
-  `EnqueueCTP` (gate/PS controllers), `EnqueuePR`/`EnqueueCTPH` on `ChangeTransferPolicyReconciler`,
+  public shapes: reconciler structs with exported fields `Client`, `Scheme`, `Recorder`, `SettingsMgr`;
+  `EnqueueCTP` only on `PromotionStrategyReconciler` (the CommitStatus reconciler and the gate reconcilers
+  — Timed, Git, WebRequest, Scheduled, DependentsSuccessful, ArgoCD — have no `EnqueueCTP` field and are built
+  without one); `EnqueuePR`/`EnqueueCTPH` and the unexported field
+  `legacyPullRequestNameOnly func(*promoterv1alpha1.ChangeTransferPolicy) bool` on
+  `ChangeTransferPolicyReconciler` (the suite sets it to report CTPs whose UID is stored in the test variable
+  `legacyPullRequestNamePolicies sync.Map`; see [[internal.controller--changetransferpolicy]]);
   `GetEnqueueFunc()` on the PR, CTPH and CTP reconcilers, and `SetupWithManager(ctx, mgr)` on all of
-  them; a package-level test variable `enqueueCTP CTPEnqueueFunc` is declared in the tests. Reconciler
-  wiring order in the suite: PullRequest, ChangeTransferPolicyHistory, ChangeTransferPolicy, then the
-  rest. `startPartitionedManager` builds a ChangeTransferPolicyReconciler with `EnqueuePR` and
-  `EnqueueCTPH` nil, so implementations must tolerate nil enqueue funcs.
+  them; package-level test variables `enqueueCTP CTPEnqueueFunc` and `managerClient client.Client` (the suite
+  manager's cache-backed client, carrying every registered field index; specs use it to call a reconciler
+  directly) are declared in the tests. Reconciler wiring order in the suite: PullRequest,
+  ChangeTransferPolicyHistory, ChangeTransferPolicy, then the rest. `startPartitionedManager` builds a
+  ChangeTransferPolicyReconciler with `EnqueuePR` and `EnqueueCTPH` nil, so implementations must tolerate nil
+  enqueue funcs.
+- Shared test helpers in `suite_test.go` / `scmtarget_test.go` called by other units' tests (signatures as
+  declared there):
+  ```go
+  // Starts an envtest control plane with the given CRD directories, retrying up to envtestStartAttempts (3)
+  // fresh control planes; fails the spec if none starts.
+  func startTestEnv(crdPaths ...string) (*envtest.Environment, *rest.Config)
+  // makeChangeAndHydrateRepo = makeChangeAndHydrateRepoWithReferences(..., defaultHydratorReferences()).
+  func makeChangeAndHydrateRepo(gitPath string, repo *promoterv1alpha1.GitRepository, dryCommitMessage string, hydratedCommitMessage string) (string, string)
+  func makeChangeAndHydrateRepoWithReferences(gitPath string, repo *promoterv1alpha1.GitRepository, dryCommitMessage string, hydratedCommitMessage string, references []promoterv1alpha1.RevisionReference) (string, string)
+  // Same, with hydrator.metadata references {Commit: {Sha: "not-a-valid-sha", RepoURL: "ftp://invalid.example.com/repo", Subject: "Bad ref"}}.
+  func makeChangeAndHydrateRepoWithBadHydratorReferences(gitPath string, repo *promoterv1alpha1.GitRepository, dryCommitMessage string, hydratedCommitMessage string) (string, string)
+  func defaultHydratorReferences() []promoterv1alpha1.RevisionReference
+  func badHydratorReferences() []promoterv1alpha1.RevisionReference
+  // Pushes a new hydrated commit on branch that writes relPath=content but keeps hydrator.metadata (same dry
+  // SHA), adds a git note for that dry SHA, sends a push webhook; returns the new hydrated SHA.
+  func rehydrateEnvironmentWithoutDryChange(ctx context.Context, gitPath, branch, relPath, content string) (hydratedSha string, err error)
+  // scmTarget.prName returns the PullRequest object name utils.PullRequestName(gitRepo, proposed, active)
+  // (already kube-safe; callers no longer wrap it in KubeSafeUniqueName).
+  func (t *scmTestTarget) prName(gitRepo *promoterv1alpha1.GitRepository, proposed, active string) string
+  // Forks parent on the GitHub scmserver into "<parent name>-fork" under the same owner (GitHub only),
+  // registers the webhook, deletes it via DeferCleanup.
+  func (t *scmTestTarget) newFork(ctx context.Context, parent testRepo) testRepo
+  ```
+- `instanceid_drift_test.go` covers every reconciled kind including `DependentsSuccessfulCommitStatus`
+  (whose PromotionStrategy does not exist): each must report `Ready=False` from B18 on instance-ID drift.
+- `cache_application_crd_test.go` asserts the host cache's `ByObject` entry for Argo CD Applications has a
+  non-nil `Transform` (managedFields stripped, [[internal.cache]]) and starts its CRD-less control plane with
+  `startTestEnv`.
 - `instanceid_gate_added_test.go` requires every `GateCommitStatusKinds()` kind to be listed in
   `promotercache.PartitionedObjects` ([[internal.cache]]).
 - `scmtarget_test.go` expects a controller-merged PR on the fake SCM to produce a merge commit authored

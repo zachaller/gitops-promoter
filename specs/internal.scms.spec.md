@@ -114,6 +114,8 @@ type PullRequestProvider interface {
 	FindOpen(ctx context.Context, pullRequest v1alpha1.PullRequest) (FindOpenResult, error)
 	// Get fetches a pull request by status.id. Called only when FindOpen returned !Found,
 	// status.id is set, and status.mergedTargetSha is empty.
+	// A provider reports an open pull request as closed when the SCM can neither merge nor close it, for example
+	// because its repository is archived. If the SCM still allows closing it, the provider reports it as open.
 	Get(ctx context.Context, pullRequest v1alpha1.PullRequest) (GetPullRequestResult, error)
 	// GetUrl retrieves the URL of the pull request.
 	GetUrl(ctx context.Context, pullRequest v1alpha1.PullRequest) (string, error)
@@ -145,8 +147,15 @@ type PullRequestProvider interface {
      them; possibly empty, non-nil not required).
   3. `Get` returns `Found=false` and a nil error when the SCM answers 404 for the ID. Otherwise `State`
      is one of `v1alpha1.PullRequestOpen`, `PullRequestClosed`, `PullRequestMerged`; for merged PRs
-     `MergedTargetSHA` is the commit the target branch points to after the merge.
-  4. `Merge` returns `MergeResult.CommitSHA` only when the SCM reports a full SHA synchronously.
+     `MergedTargetSHA` is the commit the target branch points to after the merge. An open PR that
+     the SCM can neither merge nor close (e.g. its repository/project is archived: GitHub, GitLab)
+     MUST be reported as `PullRequestClosed`, so the PullRequest controller can finish deletion
+     without calling `Close`; where the SCM still allows closing it (Gitea, Forgejo) it stays
+     `PullRequestOpen`.
+  4. `Merge` returns `MergeResult.CommitSHA` only when the provider learns the full SHA before
+     returning (Azure DevOps now waits for the asynchronous completion and returns the merge commit,
+     see [[internal.scms.azuredevops#B20]]; the `MergeResult` doc comment above still names it as an
+     empty-SHA provider and is kept verbatim).
   5. `AddLabels` creates missing repository/project labels with the auto-created color (B2).
      `RemoveLabels` MUST succeed when a label is not on the PR.
 - **B4** `GitOperationsProvider` implementations return a clone URL plus a user and token that git

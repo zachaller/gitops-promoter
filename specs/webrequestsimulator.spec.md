@@ -84,13 +84,31 @@ Observable end-to-end results the tests check (they follow from B1–B3 plus [[w
 
 - **EX1** Environments context, polling interval 0, success expression `Response.StatusCode == 200`, two environments
   `dev`/`prod` gated on the WRCS key, mocks for both branches with status 200 → `Status.Environments` has 2 entries, both
-  phase `success`; `Status.PromotionStrategyContext` is nil; 2 RenderedRequests; 2 CommitStatuses.
+  phase `success` with `LastRequest.ResponseStatusCode` = 200 and a non-empty `LastSuccessfulSha`;
+  `Status.PromotionStrategyContext` is nil; 2 RenderedRequests; 2 CommitStatuses.
 - **EX2** Same but no HTTPResponses → error containing `HTTPResponse is required` and `branch "dev"`.
 - **EX3** PromotionStrategy context with one mock (status 200) → 1 RenderedRequest with `Branch == ""`,
   `Status.PromotionStrategyContext` non-nil, 2 CommitStatuses. With no mock → error containing `branch ""`.
 - **EX4** CommitStatus `Spec.Name` is `<key>/<branch>` and its `EnvironmentLabel` label is the branch.
 - **EX5** Nil WRCS / nil PromotionStrategy → errors containing `WebRequestCommitStatus is required` /
   `PromotionStrategy is required`.
+- **EX6** `status ... lastRequest.url` is the URL rendered once by the engine ([[internal.webrequest#B27]]) and passed to
+  the executor:
+  - environments context, URL template `https://example.com/{{ .Branch }}` → `dev`/`prod` entries have
+    `LastRequest.URL` `https://example.com/dev` / `https://example.com/prod`;
+  - httpRequestVariables `{"qs": urlValuesEncode({"branch": Branch, "limit": "10"})}` with URL template
+    `https://api.example.com/alerts{{- $qs := index .HTTPRequestVariables "qs" -}}{{- if $qs }}?{{ $qs }}{{ end -}}` →
+    `https://api.example.com/alerts?branch=dev&limit=10` (and `branch=prod`);
+  - URL template containing `{{ randInt 0 1000000 }}` → each env's `LastRequest.URL` equals the URL of that branch's
+    entry in `RenderedRequests` (rendered exactly once); same in promotionstrategy context with `RenderedRequests[0].URL`;
+  - promotionstrategy context, PromotionStrategy named `ps`, URL template
+    `https://example.com/{{ .PromotionStrategy.Name }}/check` → `PromotionStrategyContext.LastRequest.URL`
+    `https://example.com/ps/check`; with httpRequestVariables `{"api": "v2"}` and
+    `https://example.com/{{ index .HTTPRequestVariables "api" }}/checks` → `https://example.com/v2/checks`.
+- **EX7** Trigger `when: false` (no request fires, no HTTPResponses needed) with a previous status whose
+  `LastRequest.URL` is set → `RenderedRequests` is empty and `LastRequest.URL` is carried forward unchanged
+  (per environment: `https://example.com/dev` / `https://example.com/prod`; promotionstrategy context:
+  `https://example.com/prior`).
 
 ## Freedom
 

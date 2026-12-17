@@ -15,7 +15,6 @@ depends_on:
   - api.v1alpha1
   - applyconfiguration.api.v1alpha1
   - internal.controller--core
-  - internal.controller--changetransferpolicy
   - internal.webrequest
   - internal.utils
   - internal.utils.httpauth
@@ -33,15 +32,17 @@ them to `webrequest.Reconciler` (which decides per environment — or once for t
 whether to fire the HTTP request, evaluates `trigger`/`success` expressions, carries state forward in
 `status`, and computes phases), and supplies that engine with two side-effecting callbacks:
 
-- an **HTTP executor** (`Execute`) that renders and sends the real HTTP request with authentication,
-  SCM-host checks and a redirect policy, and parses the response;
+- an **HTTP executor** (`Execute`) that sends the already-rendered HTTP request (the engine renders the
+  templates once and passes a `webrequest.RenderedHTTPRequest`) with authentication, SCM-host checks and a
+  redirect policy, and parses the response;
 - a **CommitStatus emitter** that Server-Side-Applies the child `CommitStatus` for one branch.
 
-Afterwards it emits phase-change events, deletes orphaned child CommitStatuses, inherits NotReady
-conditions from the children, and pokes ChangeTransferPolicies whose gate just turned successful.
+Afterwards it emits phase-change events, deletes orphaned child CommitStatuses and inherits NotReady
+conditions from the children. It does not enqueue ChangeTransferPolicies (the CTP controller watches
+CommitStatuses itself).
 
 All expression semantics, polling/trigger decisions, `status.environments[]` /
-`status.promotionStrategyContext` contents, `lastSuccessfulSha`, `responseOutput`, `successOutput`,
+`status.promotionStrategyContext` contents (including `lastRequest.{method,url,time,responseStatusCode}`), `lastSuccessfulSha`, `responseOutput`, `successOutput`,
 dry-SHA guards, context switching and requeue intervals are implemented by [[internal.webrequest]]
 (which stays in place during a rewrite of this unit). Most of the 5000-line held-out test exercises that
 engine end-to-end **through this controller**; it passes as long as this unit wires the engine exactly as
@@ -78,15 +79,14 @@ import (
 )
 
 // WebRequestCommitStatusReconciler reconciles WebRequestCommitStatus resources.
-// cmd/main.go and the suite set Client, Scheme, Recorder, SettingsMgr, EnqueueCTP; a unit test sets
+// cmd/main.go and the suite set Client, Scheme, Recorder, SettingsMgr; a unit test sets
 // only Client and SettingsMgr and calls getNamespaceMetadata.
 type WebRequestCommitStatusReconciler struct {
 	client.Client
 	Recorder    events.EventRecorder
 	Scheme      *runtime.Scheme
 	SettingsMgr *settings.Manager
-	EnqueueCTP  CTPEnqueueFunc // func(namespace, name string), from the ChangeTransferPolicy unit
-	httpClient  *http.Client   // shared default client, created in SetupWithManager (B12)
+	httpClient  *http.Client // shared default client, created in SetupWithManager (B12)
 }
 
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=webrequestcommitstatuses,verbs=get;list;watch
@@ -104,7 +104,7 @@ func (r *WebRequestCommitStatusReconciler) Reconcile(ctx context.Context, req ct
 func (r *WebRequestCommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error
 
 // Execute implements webrequest.HTTPEXecutor (B13).
-func (r *WebRequestCommitStatusReconciler) Execute(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, td webrequest.TemplateData) (webrequest.HTTPResponse, error)
+func (r *WebRequestCommitStatusReconciler) Execute(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, rendered webrequest.RenderedHTTPRequest) (webrequest.HTTPResponse, error)
 
 // wrcsCommitUpserter implements webrequest.CommitStatusEmitter by calling r.upsertCommitStatus (B24).
 type wrcsCommitUpserter struct {
@@ -116,8 +116,8 @@ func (e wrcsCommitUpserter) EmitCommitStatus(ctx context.Context, wrcs *promoter
 // wrcsPhasesByBranch flattens per-branch phases from either context mode (B7).
 func wrcsPhasesByBranch(status *promoterv1alpha1.WebRequestCommitStatusStatus) map[string]string
 
-// makeHTTPRequest renders, authenticates, sends and parses one request (B14–B18).
-func (r *WebRequestCommitStatusReconciler) makeHTTPRequest(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, templateData webrequest.TemplateData) (webrequest.HTTPResponse, error)
+// makeHTTPRequest authenticates, sends and parses one pre-rendered request (B14–B18).
+func (r *WebRequestCommitStatusReconciler) makeHTTPRequest(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, rendered webrequest.RenderedHTTPRequest) (webrequest.HTTPResponse, error)
 
 // applyAuthentication applies spec.httpRequest.authentication (B19); returns a non-nil client only
 // for TLS or SCM auth that needs its own client.
@@ -157,7 +157,15 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 	wrcs *promoterv1alpha1.WebRequestCommitStatus,
 	renderedURL string,
 ) (string, error)
+
+// webRequestCommitStatusPromotionStrategyPredicate filters the PromotionStrategy watch (B27). Called by the
+// tests with no arguments; they exercise its Create/Delete/Generic/Update methods directly.
+func webRequestCommitStatusPromotionStrategyPredicate() predicate.Funcs
 ```
+
+Used from other units: `CommitStatusGatePromotionStrategyWatchHandler`, `emitCommitStatusPhaseChangedEvent`,
+`ensureControllerInstanceIDStable` ([[internal.controller--core]]), `utils.RegisterControllerOwnerUIDFieldIndex`
+([[internal.utils]]).
 
 ## Behavior
 
@@ -188,7 +196,7 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   Then: when `wrcs.Spec.Mode.Context == promoterv1alpha1.ContextPromotionStrategy` call
   `wr.ReconcileWebRequestCommitStatusPromotionStrategy(ctx, &wrcs, &ps, namespaceMeta)`, otherwise
   `wr.ReconcileWebRequestCommitStatusEnvironments(ctx, &wrcs, &ps, namespaceMeta)`. Both return
-  `(commitStatuses, transitionedBranches, requeueAfter, err)` and mutate `wrcs.Status`. Error → return
+  `(commitStatuses, requeueAfter, err)` and mutate `wrcs.Status`. Error → return
   `failed to process WebRequestCommitStatus: %w` (the cause text MUST be preserved: tests look for
   `failed to make HTTP request`, `SCM host validation failed`, `refusing to follow redirect`, the
   opt-in label key, and engine messages such as `when.variables expression must return`).
@@ -201,17 +209,26 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 - **B8** `utils.CleanupOrphanedCommitStatuses(ctx, r.Client, r.Recorder, &wrcs, commitStatuses)`
   (error → wrapped). Removes children of this WRCS for environments no longer applicable.
 - **B9** `utils.InheritNotReadyConditionFromObjects(&wrcs, promoterConditions.CommitStatusesNotReady, commitStatuses...)`.
-- **B10** `utils.EnqueueChangeTransferPolicies(ctx, r.EnqueueCTP, &ps, transitionedBranches, "validation transition")`.
 - **B11** Return `ctrl.Result{RequeueAfter: requeueAfter}` (value from the engine), nil.
 
 ### Setup
 
-- **B12** `SetupWithManager`: set `r.httpClient = &http.Client{Timeout: 60 * time.Second}`; get
+- **B12** `SetupWithManager`: first call
+  `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+  (`CleanupOrphanedCommitStatuses` lists children by controller owner; error → `WebRequestCommitStatus controller: <cause>`);
+  then set `r.httpClient = &http.Client{Timeout: 60 * time.Second}`; get
   `settings.GetRateLimiterDirect[promoterv1alpha1.WebRequestCommitStatusConfiguration, ctrl.Request]` and
   `settings.GetMaxConcurrentReconcilesDirect[promoterv1alpha1.WebRequestCommitStatusConfiguration]`
   (errors wrapped); build with `For(&WebRequestCommitStatus{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))`,
-  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.WebRequestCommitStatusList](r.Client))`,
+  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.WebRequestCommitStatusList](r.Client), builder.WithPredicates(webRequestCommitStatusPromotionStrategyPredicate()))`,
   `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`, `Named("webrequestcommitstatus")`.
+- **B27** `webRequestCommitStatusPromotionStrategyPredicate()` returns a `predicate.Funcs` whose Create, Delete
+  and Generic return `true` (unset funcs) and whose Update returns `true` iff either object is not a
+  `*PromotionStrategy`, `metadata.generation` differs, or `status.environments` differs as a whole
+  (`!equality.Semantic.DeepEqual(old.Status.Environments, new.Status.Environments)`). Templates and trigger
+  expressions see the whole PromotionStrategy, so any environment field (dry/hydrated SHAs, pull request,
+  commit statuses, history) passes; only changes limited to `status.conditions`, `observedGeneration` or
+  `instanceID` (or no change) are dropped.
 
 ### HTTP execution
 
@@ -221,8 +238,10 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   `fmt.Sprintf("HTTP request for commit status %q failed: %v", wrcs.Spec.Key, err)` (constants
   `WebRequestFailedReason` / `WebRequestFailedMessage`), on every failure (not transition-gated), and
   return `failed to make HTTP request: %w`. On success it returns the response.
-- **B14** `makeHTTPRequest` renders with `webrequest.BuildRenderedHTTPRequestFromTemplates(wrcs, td)`
-  (method, URL, headers, body; error → `failed to render HTTP request templates: %w`).
+- **B14** `makeHTTPRequest` receives the request already rendered by the engine
+  (`webrequest.RenderedHTTPRequest{Method, URL, Headers, Body}`, produced by
+  `webrequest.BuildRenderedHTTPRequestFromTemplates`, see [[internal.webrequest]]); it MUST NOT re-render
+  templates, so the URL it requests is exactly the one the engine records in `status ... lastRequest.url`.
 - **B15** WHEN `authentication != nil && authentication.scm != nil` THEN before building the request
   call `validateURLHostAgainstScmProvider(ctx, wrcs, rendered.URL)`; error →
   `SCM host validation failed: %w` (no request is sent). Keep the returned allowed host.
@@ -236,7 +255,7 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   `spec.httpRequest.timeout` or 30 s when zero, applied via `context.WithTimeout(ctx, timeout)` and
   `req = req.WithContext(reqCtx)` **after** authentication was applied and the client chosen (so an
   OAuth2 token fetch inside `applyAuthentication` runs under the reconcile ctx, not the timeout ctx).
-  Order inside `makeHTTPRequest`: render (B14) → SCM host check (B15) → `NewRequestWithContext(ctx, ...)`
+  Order inside `makeHTTPRequest`: SCM host check (B15) → `NewRequestWithContext(ctx, ...)`
   and headers (B16) → authentication → redirect wrapper → timeout ctx → `Do` (B18).
   - **B17.1** `r.httpClient` is set by `SetupWithManager` (B12); tests that construct the reconciler
     directly set it themselves. A nil `r.httpClient` is not handled (no fallback client).
@@ -353,7 +372,8 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 ## Side Effects
 
 - **X1** Outbound HTTP requests (one per environment or one shared, as decided by the engine).
-- **X2** SSA of child CommitStatuses; deletion of orphaned children; events; metrics; CTP enqueue.
+- **X2** SSA of child CommitStatuses; deletion of orphaned children; events; metrics.
+- **X3** Registers the CommitStatus controller-owner-UID field index on the manager's field indexer (B12).
 
 ## Examples
 
@@ -371,6 +391,13 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   `refusing to follow redirect`, the other server gets no request.
 - **EX5** Namespace metadata enabled → `getNamespaceMetadata("team-a")` returns the Namespace labels and
   annotations after exactly one Namespace Get; disabled → zero value and zero Namespace Gets.
+- **EX6** Predicate (B27), base PS generation 1 with one env `environment/development` (active dry/hydrated
+  `dry-a`/`hyd-a`, proposed `dry-p`/`hyd-p`): Create/Delete/Generic → true; unchanged update → false;
+  generation+1 → true; an env `environment/staging` appended → true; active hydrated, proposed hydrated or
+  active dry SHA changed → true; `PullRequest = {ID: "7"}` → true; only `status.conditions` set → false.
+- **EX7** Status assertions in the tests read `status.environments[].lastRequest.time`,
+  `.lastRequest.responseStatusCode` (e.g. 200, 500, 503) and `status.promotionStrategyContext.lastRequest.*`;
+  `lastRequest.time` stays nil when the trigger never fired. These fields are filled by [[internal.webrequest]].
 
 ## Freedom
 

@@ -41,7 +41,11 @@ GitCommitStatus, RestoreActiveCommit controllers and the web server.
   credentials. It MAY also implement `scms.GitHTTPHeaderProvider`.
 - **clone**: a bare repository in a fresh temp directory, registered in [[internal.utils.gitpaths]]
   under `gitpaths.Key{RepoURL: gap.GetGitHttpsRepoUrl(*repo), Identity: identity}`.
-- **tracking ref** of branch `B`: `refs/remotes/origin/B` (rev `origin/B`). **branch ref**: `refs/heads/B`.
+- **tracking ref** of branch `B`: `refs/remotes/origin/B` (`TrackingRef(B)`). **branch ref**: `refs/heads/B`.
+  Every git command that reads a branch of the clone (rev-parse, merge-tree, commit-tree, read-tree,
+  ls-tree, tree lookups) MUST name it by the **full** tracking ref, never the short `origin/B`: git
+  resolves `origin/B` to a tag `refs/tags/origin/B` before the remote-tracking ref, and anyone who can
+  push a tag could create one. Fetches never bring tags into the clone (`--no-tags`).
 - **remote snapshot**: per-instance map full-ref-name → remote SHA (`""` = probed and absent),
   filled by `SnapshotRemoteRefs`.
 - **local ref cache**: per-instance map full-ref-name → local SHA (`""` = absent).
@@ -120,7 +124,15 @@ func (g *EnvironmentOperations) CommitIsRestore(ctx context.Context, sha string)
 func (g *EnvironmentOperations) RestoreBlockState(ctx context.Context, sha, activePath string) (RestoreBlock, error)              // B57
 func (g *EnvironmentOperations) UnblockRestore(ctx context.Context, restoreSha string, at time.Time) (bool, error)                 // B58
 
-// LsRemote resolves branch names to SHAs with one `git ls-remote --heads` (B13). Uses no clone.
+// TrackingRef returns "refs/remotes/origin/" + branch, the full name of the clone's remote-tracking ref
+// for branch (see Concepts). Callers pass it to GetRevListFirstParent.
+func TrackingRef(branch string) string
+
+// SanitizeReferences clears invalid Sha / RepoURL fields of hydrator.metadata references in place and
+// returns the same slice (B59).
+func SanitizeReferences(ctx context.Context, refs []v1alpha1.RevisionReference) []v1alpha1.RevisionReference
+
+// LsRemote resolves branch names to SHAs with one `git ls-remote` of their full ref names (B13). Uses no clone.
 func LsRemote(ctx context.Context, gap scms.GitOperationsProvider, gitRepo *v1alpha1.GitRepository, branches ...string) (map[string]string, error)
 
 // AddTrailerToCommitMessage appends "key: value" with `git interpret-trailers` (B42). Uses no clone.
@@ -300,8 +312,11 @@ type blobObject struct {
   missing refs cached as `""`. Without a clone: error `no repo path found for repo "<repo.Name>"`.
   Every operation that changes a local ref (fetch of a branch or notes ref, notes add, update-ref -d)
   MUST drop that ref from the local ref cache.
-- **B11** `FetchBranch(b)`: `git fetch origin +refs/heads/<b>:refs/remotes/origin/<b>` in the clone (the
-  explicit destination is required because there is no fetch refspec). Fetches only that branch.
+- **B11** `FetchBranch(b)`: `git fetch --no-tags origin +refs/heads/<b>:refs/remotes/origin/<b>` in the clone (the
+  explicit destination is required because there is no fetch refspec; `--no-tags` because with a
+  destination git would otherwise also fetch every tag pointing into the branch). Fetches only that
+  branch; after it `git for-each-ref refs/tags` in the clone is empty even when the remote has a tag
+  named `origin/<b>`.
   Drops the tracking ref from the local ref cache. Metric `fetch`. Error →
   `failed to fetch branch "<b>": <err>` where `<err>` includes git's stderr (E1) — so a missing branch
   yields a message containing both `failed to fetch branch` and git's `couldn't find remote ref`.
@@ -312,18 +327,24 @@ type blobObject struct {
      error is ignored (falls through to fetch). If not present and the hint is empty, do not probe.
   3. If `remoteSha != ""` and the local `refs/remotes/origin/<b>` equals it → return `remoteSha`
      **without fetching** (the hint's value itself is never compared; only the clone's own ref).
-  4. Otherwise `FetchBranch(b)` (its error is returned as is), then `git rev-parse origin/<b>`
-     (error → `failed to get SHA for branch "<b>": <err>`) and return the trimmed output.
+  4. Otherwise `FetchBranch(b)` (its error is returned as is), then `git rev-parse --verify refs/remotes/origin/<b>`
+     (error → `failed to get SHA for branch "<b>": <err>`) and return the trimmed output. A tag named
+     `origin/<b>` on the remote (pointing at any commit) MUST NOT change the result.
   Consequences tests rely on: with an empty hint and no snapshot entry a real fetch always runs; a
   snapshot entry `""` (branch absent) falls back to a real fetch whose error contains
   `couldn't find remote ref`; once the remote moved past the local ref, a fetch is attempted.
-- **B13** `LsRemote(gap, repo, branches...)`: one `git ls-remote --heads <url> <branches...>` (directory
-  `""`), metric `ls-remote`. If the number of non-empty output lines (after trimming the whole output)
-  differs from `len(branches)`, return
+- **B13** `LsRemote(gap, repo, branches...)`: one `git ls-remote <url> refs/heads/<b1> refs/heads/<b2>...`
+  (full ref names, no `--heads`; directory `""`; metric `ls-remote`; git error returned as is, E1). Output
+  lines `sha\tref` are parsed after trimming the whole output; lines without a tab are skipped; only refs
+  that **exactly** equal a requested full ref name are kept (ls-remote matches patterns against the tail
+  of ref names, so `environment/prod` would otherwise also select `team/environment/prod`). Each
+  requested branch whose ref was not matched is missing; when any is missing return
   `missing branches: [<b1>, <b2>] (these branches may not exist yet - check your PromotionStrategy to verify the environment branches have been created)`
-  listing, in argument order and joined by `", "`, the requested branches not found (ref with
-  `refs/heads/` stripped). Otherwise return branch→sha (`refs/heads/` stripped). A line without a tab →
-  `could not parse line "<line>" from ls-remote output`.
+  listing the missing branches in argument order joined by `", "`. Otherwise return branch→sha (keys are
+  the branch names as given). E.g. with remote branches `environment/development` and
+  `team/environment/development`, `LsRemote(..., "environment/development")` →
+  `{environment/development: <its sha>}`; with only `team/environment/prod`,
+  `LsRemote(..., "environment/prod")` → `missing branches: [environment/prod] ...`.
 
 ### Commit, blob and note batches
 
@@ -380,7 +401,8 @@ type blobObject struct {
   - Present but not JSON for `HydratorMetadata` → `&MalformedHydratorMetadataError{Revision: sha,
     Path: <path>, Err: <json error>}`.
   - Otherwise `CommitShaState{Sha: DrySha, CommitTime: Date, RepoURL: strings.TrimSuffix(gap URL, ".git"),
-    Author, Subject, Body, References}` (RepoURL comes from gap, never from the file).
+    Author, Subject, Body, References: SanitizeReferences(ctx, file.References)}` (RepoURL comes from gap,
+    never from the file; invalid reference fields are cleared by B59, the reference items are kept).
 - **B21** `LoadCommitAndMetadataBlobs(activePath, shas...)`: no clone → E2. One blob batch for
   `<sha>:<metadata path>` of every non-empty sha (uncached, deduplicated); a batch error IS returned
   (cat-file reports missing objects inline and exits 0). Then the best-effort commit prefetch of B16.
@@ -388,10 +410,11 @@ type blobObject struct {
 
 ### Conflicts and merges
 
-- **B24** `HasConflict(proposed, active)`: read local `origin/<active>` and `origin/<proposed>` tips from
-  the local ref cache; when both are non-empty use those SHAs as revisions and key a **process-wide**
-  memo by `(repo URL, activeSha, proposedSha)`; a memo hit returns without running git. Otherwise use
-  revisions `origin/<active>` and `origin/<proposed>` (no memo). Run
+- **B24** `HasConflict(proposed, active)`: read local `refs/remotes/origin/<active>` and
+  `refs/remotes/origin/<proposed>` tips from the local ref cache; when both are non-empty use those SHAs as
+  revisions and key a **process-wide** memo by `(repo URL, activeSha, proposedSha)`; a memo hit returns
+  without running git. Otherwise use revisions `refs/remotes/origin/<active>` and
+  `refs/remotes/origin/<proposed>` (no memo). Run
   `git merge-tree --write-tree <activeRev> <proposedRev>`:
   - exit 0 → false;
   - failure with stderr containing `refusing to merge unrelated histories` → true;
@@ -402,19 +425,20 @@ type blobObject struct {
   on both sides is an ordinary content conflict (true).
 - **B25** The memo is bounded at 4096 entries; when full it is cleared before inserting. It MUST be safe
   for concurrent use.
-- **B26** `MergeWithOursStrategy(proposed, active)`: tree = `git rev-parse origin/<proposed>^{tree}`
+- **B26** `MergeWithOursStrategy(proposed, active)`: tree = `git rev-parse refs/remotes/origin/<proposed>^{tree}`
   (error → `failed to resolve tree for branch "<proposed>": <err> (stderr: <stderr>)`); commit =
-  `git commit-tree <tree> -p origin/<proposed> -p origin/<active> -m "Merge <active> into <proposed> (ours)"`
+  `git commit-tree <tree> -p refs/remotes/origin/<proposed> -p refs/remotes/origin/<active> -m "Merge <active> into <proposed> (ours)"`
   (error → `failed to create 'ours' merge commit for branch "<proposed>": <err>`); then
   `git push origin <commit>:refs/heads/<proposed>` (error →
   `failed to push merged branch "<proposed>": <err> (stderr: <stderr>)`). After the push attempt
   (success or not) drop `refs/heads/<proposed>` from the remote snapshot and
   `refs/remotes/origin/<proposed>` from the local ref cache. The clone's `origin/<proposed>` is NOT
-  updated by the push (it moves on the next fetch).
+  updated by the push (it moves on the next fetch). A tag named `origin/<proposed>` MUST NOT change the
+  first parent or the tree (they are the proposed branch's).
 - **B27** `MergeWithOursStrategyForPath(proposed, active, activePath)`: tree = overlay (B27a) of base
-  `origin/<active>` with source `origin/<proposed>` at `activePath` (error →
+  `refs/remotes/origin/<active>` with source `refs/remotes/origin/<proposed>` at `activePath` (error →
   `failed to build path-scoped tree for branch "<proposed>": <err>`); commit-tree with parents
-  `[origin/<proposed>, origin/<active>]` (that order) and message `Resolve conflicts for <activePath>`
+  `[refs/remotes/origin/<proposed>, refs/remotes/origin/<active>]` (that order) and message `Resolve conflicts for <activePath>`
   (error → `failed to create path-scoped merge commit for branch "<proposed>": <err>`); push and cache
   invalidation exactly as B26. Result: inside activePath the proposed content wins (including files
   deleted on proposed), outside it the active tree is kept unchanged (including root `hydrator.metadata`).
@@ -453,7 +477,7 @@ type blobObject struct {
   unconditionally (B35) and return. Otherwise compare with local refs (B10a), per ref in that order:
   remote `""` → if the local ref exists, delete it (B35a), then continue; remote == local → skip
   (no fetch); else fetch (B35). Each ref is fetched in its own `git fetch` invocation.
-- **B35** Fetch one notes ref: `git fetch origin +<ref>:<ref>` (forced); drop from local ref cache.
+- **B35** Fetch one notes ref: `git fetch --no-tags origin +<ref>:<ref>` (forced); drop from local ref cache.
   Failure whose stderr contains `couldn't find remote ref` → treat as absent: delete local ref (B35a),
   metric success. Other failure → metric failure and error `failed to fetch git notes for ref "<ref>": <err>`.
   Metric `fetch-notes`.
@@ -512,7 +536,7 @@ type blobObject struct {
   4. `FetchNotes` (error → `failed to fetch git notes: <err>`), then `LoadHistoryNotes(activeTip, T)`
      (error → `failed to prefetch history notes: <err>`).
   5. `wantTree` = `git rev-parse --verify T^{tree}` when activePath is `""`; else the overlay (B27a) of
-     base `origin/<A>` with source T at activePath (only activePath changes; the rest of the active tree
+     base `refs/remotes/origin/<A>` with source T at activePath (only activePath changes; the rest of the active tree
      is kept). `tipTree` = `git rev-parse --verify <activeTip>^{tree}`. (`revParse` errors:
      `failed to resolve "<rev>": <err> (stderr: <stderr>)`.)
   6. If `tipTree == wantTree`: `already` = promotion trailers (B44) of activeTip have
@@ -525,6 +549,8 @@ type blobObject struct {
      `failed to read hydrator metadata for active branch "<A>" at "<rolledBack>": <err>`).
   9. Return `RestoreResult{ActiveSha: restoreSha, BlockedDrySha: ...}` (Unchanged false).
   A repeat call after a successful restore therefore returns a value equal to the first call's result.
+  A tag named `origin/<A>` (pointing at an older commit) MUST NOT change activeTip, the restore commit's
+  parent or its base tree.
   The proposed branch (`<A>-next` etc.) is never read or moved.
 - **B46** Before creating the commit, refuse a T that is itself a restore: `CommitIsRestore(T)` true →
   E7 (error check failures → `failed to check whether "<T>" is a restore commit: <err>`). Nothing is
@@ -563,6 +589,21 @@ type blobObject struct {
   the note if non-empty, else the commit trailers (error → `read commit trailers for "<sha>": <err>`);
   copy it, set `Promoter-restore-unblocked-at` = `[at.UTC().Format(time.RFC3339)]`, `SetHistoryNote`
   (error → `write Promoter-restore-unblocked-at for "<sha>": <err>`), return true.
+
+### Reference sanitization
+
+- **B59** `SanitizeReferences(ctx, refs)` mutates the `Commit` of each element in place and returns the
+  same slice (nil → nil, empty → empty; element count and order never change; nil `Commit` entries are
+  skipped). For each non-nil Commit:
+  - a non-empty `Sha` that does not match `^([a-f0-9]{40}|[a-f0-9]{64})$` (40 or 64 **lowercase** hex) is
+    set to `""` (uppercase, too short, 39/41 chars, non-hex → cleared; empty stays empty);
+  - a non-empty `RepoURL` is kept only when it matches `^(https?://.*)?$` **and** `url.ParseRequestURI`
+    succeeds with scheme `http` or `https` (the rule Kubernetes CEL `isURL` uses); otherwise it is set to
+    `""`. So `https://…`, `http://…` and even `https://` are kept; `ftp://…`, `ssh://…`, `git://…`,
+    `example/repo`, `github.com/example/repo` are cleared.
+  All other fields (Subject, Author, Body, Date, …) are untouched. Each clear is logged (value truncated
+  to 64 / 100 chars); log wording is free. Purpose: these fields mirror CommitMetadata CRD validation, so
+  a bad hydrator.metadata reference does not make the CTP status update fail.
 
 ## Errors
 
@@ -607,13 +648,16 @@ type blobObject struct {
 | conflict memo size | 4096 |
 | SetHistoryNote attempts / base delay | 3 / 50ms (jitter factor 1.0) |
 | temp index pattern | `promoter-index-*` |
+| tracking ref prefix | `refs/remotes/origin/` |
+| reference Sha pattern | `^([a-f0-9]{40}\|[a-f0-9]{64})$` |
+| reference RepoURL pattern | `^(https?://.*)?$` plus `url.ParseRequestURI` with scheme http/https |
 
 ## State and Concurrency
 
 - **S1** Per-instance state: remote snapshot, local ref cache, commit cache, blob cache, history-note
   cache. Not synchronized; an instance is used by one goroutine at a time.
 - **S2** Process-wide state: the clone registry (gitpaths, a `sync.Map`) and the HasConflict memo
-  (mutex-guarded). Nothing else is global except `gitBin` and `fullObjectID`.
+  (mutex-guarded). Nothing else is global except `gitBin`, `fullObjectID` and the two B59 regexps.
 - **S3** Different identities MUST use different on-disk clones so concurrent operations (merges,
   fetches, reads) on the same repository from different identities never share refs, FETCH_HEAD or an
   index: after concurrent `GetBranchSha`+`MergeWithOursStrategy` loops each clone passes
@@ -662,7 +706,7 @@ type blobObject struct {
 
 - File split between `git.go` and `catfile.go`; helper names other than those in the API block.
 - Log messages and verbosity levels.
-- Whether `lsRemoteRefs`/`LsRemote` share code; the order of independent internal reads as long as the
+- Whether `LsRemote` and the B10 probe share code (the original routes both through one helper); the order of independent internal reads as long as the
   fetch/no-fetch decisions of B12/B34 and the write order of B48 hold.
 - Data structures for caches and the memo (mutex+map vs sync.Map), as long as S2's bound holds.
 - Whether the clone config's fixed keys are appended to the file or written with `git config`

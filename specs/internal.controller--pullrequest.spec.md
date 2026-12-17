@@ -184,8 +184,15 @@ func (t trailers) String() string
      reports it closed` (status.id); else `status.state = closed`, nil.
   3. SCM `open`: if `status.state == merged` → error `pull request %q was merged, but the SCM still
      reports it open, waiting for the SCM to complete the merge` (async merge, e.g. Azure DevOps;
-     the PR MUST NOT be closed — standard error backoff retries Get until it reports merged); else
-     call `provider.Close(ctx, pr)` (error → `failed to close pull request: %w`), set
+     the PR MUST NOT be closed — standard error backoff retries Get until it reports merged); else if
+     `status.state == merged-or-closed` (FindOpen missed a PR that Get finds open: one of the two SCM
+     reads is wrong, and closing it would let the owner open a replacement that FindOpen misses the
+     same way, a create/close loop) → error `pull request %q is open on the SCM, but the open pull
+     request lookup did not find it; refusing to close it, since that would start a create/close loop.
+     This is a bug in the SCM provider or the promoter: please report it. To clear it, close the pull
+     request on the SCM` (status.id; the text is one line with single spaces), the PR MUST NOT be
+     closed and the finalizer stays (Ready=False, `ReconciliationError`; standard error backoff
+     retries); else call `provider.Close(ctx, pr)` (error → `failed to close pull request: %w`), set
      `status.state = closed`, emit `Normal` event reason `constants.PullRequestClosedReason`, action
      `ClosingPullRequest`, message `fmt.Sprintf(constants.PullRequestClosedMessage, pr.Name)`; nil.
   4. SCM `merged`: `status.state = merged`, `status.mergedTargetSha = details.MergedTargetSHA`; if
@@ -224,7 +231,8 @@ func (t trailers) String() string
     `constants.PullRequestExternallyMergedOrClosedReason`, action `SyncingPullRequestState`, message
     `fmt.Sprintf(constants.PullRequestExternallyMergedOrClosedMessage, pr.Name, status.id)`; set
     `status.state = merged-or-closed` (Terminal → B8 next → terminating lane `Get` recovers merged +
-    sha, closed, or unknown); return the periodic requeue result. The open lane never calls Get.
+    sha, closed, or unknown; if `Get` finds it open, B6.3 reports an error and never closes it);
+    return the periodic requeue result. The open lane never calls Get.
 - **B13** FindOpen found: set `status.id = result.ID`, `status.state = open`, `status.prCreationTime =
   result.CreationTime`; if `result.LabelsReported` set `status.appliedLabels =
   labels.ObservedManaged(spec.labels, status.appliedLabels, result.SCMLabels)` ([[internal.labels]]);
@@ -399,6 +407,11 @@ func (t trailers) String() string
 - **EX5** `spec.state=closed` while open → Terminal → Delete → Get open → Close + status closed +
   PullRequestClosed event → release.
 - **EX6** `trailers{"b":"2","a":"1"}.String()` → `"a: 1\nb: 2\n"`; `trailers{}.String()` → `""`.
+- **EX7** FindOpen misses a PR that is still open on the SCM (id set) → merged-or-closed → Delete →
+  terminating Get reports open → B6.3 error, no Close; the SCM PR stays open, the PullRequest stays
+  Terminating with the finalizer and Ready=False (`ReconciliationError`) until someone closes the PR
+  on the SCM (then Get reports closed → status closed → release). The same holds when
+  `status.state=merged-or-closed` is written directly while the SCM PR is open.
 
 ## Freedom
 
@@ -436,5 +449,11 @@ func (t trailers) String() string
   // (also registered with DeferCleanup) removes it.
   func retainPullRequest(ctx context.Context, key types.NamespacedName) (release func())
   ```
-  `watchPullRequestStatus`, `expectReleasedAsMerged`, `pushEmptyCommit` and `getGitBranchSHA` are
-  used only by this unit's own tests.
+  `watchPullRequestStatus`, `expectReleasedAsMerged`, `pushEmptyCommit`, `getGitBranchSHA`,
+  `releasePullRequestFinalizerOnCleanup` and `expectPullRequestHeldWithReconciliationError` are used
+  only by this unit's own tests. `triggerPRReconcile` is also called by
+  `changetransferpolicy_controller_test.go` (rollback-recovery spec, with no `expectedUID`).
+- Archived repositories: the GitHub provider's `Get` reports an open pull request in an archived
+  repository as `closed` ([[internal.scms.github]]), so the terminating lane records `status.state =
+  closed` and releases the finalizer without calling Close (which GitHub refuses there). This
+  controller has no archived-repository logic of its own.

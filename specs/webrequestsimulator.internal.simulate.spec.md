@@ -72,7 +72,7 @@ type mockHTTPEXecutor struct {
 }
 
 func newMockHTTPEXecutor(resolve func(branch string) (*webrequest.HTTPResponse, error)) *mockHTTPEXecutor
-func (e *mockHTTPEXecutor) Execute(_ context.Context, wrcs *promoterv1alpha1.WebRequestCommitStatus, td webrequest.TemplateData) (webrequest.HTTPResponse, error)
+func (e *mockHTTPEXecutor) Execute(_ context.Context, _ *promoterv1alpha1.WebRequestCommitStatus, rendered webrequest.RenderedHTTPRequest) (webrequest.HTTPResponse, error)
 func (e *mockHTTPEXecutor) Rendered() []simulatortypes.RenderedRequest
 
 // renderCommitStatus builds the CommitStatus the controller would upsert (B6).
@@ -97,16 +97,17 @@ func renderCommitStatus(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCo
   context (error → `simulate promotionstrategy reconcile: %w`) or `wr.ReconcileWebRequestCommitStatusEnvironments(...)`
   otherwise (error → `simulate environments reconcile: %w`). The reconciler mutates `wrcs.Status`. Return
   `&simulatortypes.Result{Status: wrcs.Status, RenderedRequests: exec.Rendered(), CommitStatuses: <returned commit statuses>}`.
-  (Transitioned branches and requeue duration are discarded.)
-- **B5** `mockHTTPEXecutor.Execute(ctx, wrcs, td)`:
-  1. `req, err := webrequest.BuildRenderedHTTPRequestFromTemplates(wrcs, td)`; error →
-     `failed to render HTTP request templates: %w` (nothing recorded);
-  2. append `RenderedRequest{Branch: req.Branch, Method: req.Method, URL: req.URL, Headers: req.Headers, Body: req.Body}`
+  (The requeue duration is discarded.)
+- **B5** `mockHTTPEXecutor.Execute(ctx, wrcs, rendered)` receives the request already rendered by the engine
+  ([[internal.webrequest#B27]]; a template/method error is raised there as `failed to render HTTP request: ...` and
+  `Execute` is not called). It MUST NOT render templates again (a `randInt` URL template must yield the same URL in
+  `RenderedRequests` and in `status ... lastRequest.url`):
+  1. append `RenderedRequest{Branch: rendered.Branch, Method: rendered.Method, URL: rendered.URL, Headers: rendered.Headers, Body: rendered.Body}`
      to `rendered` — **before** resolving the response, so a request is recorded even when its mock is missing;
-  3. `resp, err := e.resolve(td.Branch)`; error → returned as-is; nil response →
-     `fmt.Errorf("branch %q: %w", td.Branch, webrequest.ErrHTTPResponseRequiredWhenTriggerFires)` (so the final error
-     contains `HTTPResponse is required` and `branch "dev"`, or `branch ""` in promotionstrategy context);
-  4. otherwise return `*resp`.
+  2. `resp, err := e.resolve(rendered.Branch)`; error → returned as-is; nil response →
+     `fmt.Errorf("branch %q: %w", rendered.Branch, webrequest.ErrHTTPResponseRequiredWhenTriggerFires)` (so the final
+     error contains `HTTPResponse is required` and `branch "dev"`, or `branch ""` in promotionstrategy context);
+  3. otherwise return `*resp`.
   `Rendered()` returns the accumulated slice (nil when no request ran).
 - **B6** `renderCommitStatus` (and `simulatedCommitEmitter.EmitCommitStatus`, which simply delegates) returns a
   `*CommitStatus` with: `APIVersion = promoterv1alpha1.GroupVersion.String()`, `Kind = "CommitStatus"`,

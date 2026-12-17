@@ -16,6 +16,7 @@ tests:
   - internal/scms/azuredevops/commit_status_test.go
   - internal/scms/azuredevops/export_test.go
   - internal/scms/azuredevops/git_operations_test.go
+  - internal/scms/azuredevops/pullrequest_merge_test.go
   - internal/scms/azuredevops/pullrequest_test.go
   - internal/scms/azuredevops/utils_test.go
   - internal/scms/azuredevops/workload_identity_test.go
@@ -172,6 +173,21 @@ func createCommitURL(repo *v1alpha1.GitRepository, org string, sha string) strin
 
 // ---- pullrequest.go ----
 
+const (
+	// completionTimeout bounds how long Merge waits for Azure DevOps to complete a pull request.
+	completionTimeout      = 30 * time.Second
+	completionPollInterval = time.Second
+)
+
+// azdoPullRequestGetter is the Azure DevOps git API surface used to wait for a pull request to
+// complete. git.Client (from git.NewClient) satisfies it; tests implement it with a fake.
+type azdoPullRequestGetter interface {
+	GetPullRequestById(context.Context, git.GetPullRequestByIdArgs) (*git.GitPullRequest, error)
+}
+
+// waitForCompletion — B27. Called by tests through export_test.go (WaitForCompletion).
+func waitForCompletion(ctx context.Context, gitClient azdoPullRequestGetter, gitRepo *v1alpha1.GitRepository, prID int, timeout, interval time.Duration) (string, error)
+
 // PullRequest implements scms.PullRequestProvider. pullrequest_test.go builds
 // &PullRequest{k8sClient: c, settingsMgr: m} (client nil) — field names/types normative.
 type PullRequest struct {
@@ -302,9 +318,31 @@ error instead of panicking, but MUST NOT skip to a later entry.
 - **B20** `Merge`: `UpdatePullRequest` with `status: completed`,
   `completionOptions{mergeCommitMessage: Spec.Commit.Message, deleteSourceBranch: false}`,
   `lastMergeSourceCommit{commitId: Spec.MergeSha}` (Azure DevOps rejects with 409 "source branch has
-  been updated" when the head moved); op `merge`; error → `failed to complete pull request: %w` (the
-  server message, e.g. `merge conflicts`, `required policies are not met`, stays in the chain).
-  Returns `MergeResult{}` — completion is asynchronous, the controller reads the SHA via `Get`.
+  been updated" when the head moved); op `merge` (200 / 500); error → `failed to complete pull request: %w`
+  (the server message, e.g. `merge conflicts`, `required policies are not met`, stays in the chain).
+  On success it then waits for the completion to land:
+  `waitForCompletion(ctx, gitClient, gitRepo, prId, completionTimeout, completionPollInterval)`
+  (30s, 1s). Its error is returned unchanged (with `MergeResult{}`), so the controller retries and
+  requests completion again (Azure DevOps completes asynchronously and silently drops a completion
+  request that arrives before the merge preview is ready). Success → `MergeResult{CommitSHA: <sha>}`.
+- **B27** `waitForCompletion(ctx, getter, gitRepo, prID, timeout, interval)` polls
+  `getter.GetPullRequestById{PullRequestId: prID, Project: repo.Spec.AzureDevOps.Project}` every
+  `interval` until `timeout`, with the FIRST poll immediate (`wait.PollUntilContextTimeout(ctx,
+  interval, timeout, true, ...)`). Per poll, in this order:
+  1. metrics: op `get` api `PullRequest`, 200 / 500 on error, recorded only while `ctx.Err() == nil`
+     (a request cut off by the end of the wait is not an SCM failure);
+  2. error → stop with `failed to get pull request <prID> after requesting completion: %w`;
+  3. nil response or nil `status` → keep polling (the response is not remembered);
+  4. remember the response as the last one; status `completed` → done; `abandoned` → stop with
+     `pull request <prID> was abandoned while waiting for it to complete`;
+  5. otherwise, a non-empty `mergeFailureMessage` → stop at once with
+     `pull request <prID> could not be completed: <message>`; else keep polling.
+  Timeout (wait interrupted while the caller's `ctx` is still live) → error
+  `pull request <prID> was not completed within <timeout> of the completion request (mergeStatus %q)`
+  where `<timeout>` is `time.Duration.String()` (e.g. `200ms`) and the quoted value is the last
+  remembered response's `mergeStatus` (empty when none). Any other wait error (e.g. caller context
+  cancelled) is returned as is. On completion returns `lastMergeCommit.commitId` of the last response,
+  or `""` when absent.
 - **B21** PR status → state: `active`→Open, `completed`→Merged, `abandoned`→Closed, other→Open.
 - **B22** `FindOpen`: `GetPullRequests` with `SearchCriteria{Status: active, SourceRefName: refs(source),
   TargetRefName: refs(target)}`; op `list` 200; error → `failed to search pull requests: %w`. If at least
@@ -345,6 +383,15 @@ error instead of panicking, but MUST NOT skip to a later entry.
 - **EX2** PRs 41 and 42 active; PR 42 iterations `{1: sha}`, `{7: sha}`; PR 41 `{3: other}` → 2
   iteration calls, 1 status create on PR 42 with `IterationId=7`, `State=succeeded` for a success phase.
 - **EX3** GitHTTPHeader with WI and no domain → `("https://dev.azure.com/", "Authorization: Bearer entra-token")`.
+
+- **EX4** `waitForCompletion` with timeout 200ms, interval 10ms, PR 7:
+  | Responses (last repeats) | Result |
+  |---|---|
+  | active/queued, active/queued, completed with lastMergeCommit `S` | `S`, nil; exactly 3 calls |
+  | active/succeeded forever | error containing `pull request 7 was not completed within 200ms of the completion request (mergeStatus "succeeded")` |
+  | active/rejectedByPolicy with mergeFailureMessage `M` | error containing `pull request 7 could not be completed: M`; exactly 1 call |
+  | abandoned | error containing `pull request 7 was abandoned` |
+  | getter error `boom` | error containing `failed to get pull request 7 after requesting completion: boom` |
 
 ## Freedom
 

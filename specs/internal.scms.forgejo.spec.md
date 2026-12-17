@@ -10,7 +10,10 @@ implements:
   - internal/scms/forgejo/pullrequest.go
   - internal/scms/forgejo/utils.go
 generated: []
-tests: []
+tests:
+  - internal/scms/forgejo/commit_status_test.go
+  - internal/scms/forgejo/forgejo_suite_test.go
+test_cmd: go test ./internal/scms/forgejo/
 depends_on:
   - api.v1alpha1
   - internal.scms
@@ -22,8 +25,9 @@ depends_on:
 
 Implements [[internal.scms]] for Forgejo using the `codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2`
 SDK (v2.2), imported as `forgejo`. Behavior is identical to [[internal.scms.gitea]] rule for rule;
-this spec restates the API and lists the substitutions. The package has no unit tests; it is
-exercised by [[test.scmserver]] (fake Forgejo API at `https://<domain>/api/v1`) and the e2e suite.
+this spec restates the API and lists the substitutions. Its own unit tests (package `forgejo`,
+Ginkgo suite `TestForgejo`/"Forgejo Suite") cover `CommitStatus.Set`; the rest is exercised by
+[[test.scmserver]] (fake Forgejo API at `https://<domain>/api/v1`) and the e2e suite.
 
 ## API
 
@@ -85,7 +89,8 @@ func (pr *PullRequest) GetUrl(ctx context.Context, pullRequest promoterv1alpha1.
 func (pr *PullRequest) AddLabels(ctx context.Context, pullRequest promoterv1alpha1.PullRequest, labelNames []string) error
 func (pr *PullRequest) RemoveLabels(ctx context.Context, pullRequest promoterv1alpha1.PullRequest, labelNames []string) error
 
-// CommitStatus implements scms.CommitStatusProvider (value receiver Set).
+// CommitStatus implements scms.CommitStatusProvider (value receiver Set). Tests build
+// CommitStatus{foregejoClient: c, k8sClient: k} directly — field names (typo included) normative.
 type CommitStatus struct {
 	foregejoClient *forgejo.Client
 	k8sClient      k8sClient.Client
@@ -99,6 +104,11 @@ func (cs CommitStatus) Set(ctx context.Context, csObj *promoterv1alpha1.CommitSt
 
 // Internal helpers (names free):
 const labelPageSize = 50
+const (
+	pullRequestPageSize = 50  // FindOpen page size ([[internal.scms.gitea#B12]])
+	maxPullRequestPages = 200 // FindOpen page bound ([[internal.scms.gitea#B12]])
+)
+func hasNextPullRequestPage(resp *forgejo.Response, count int) bool // [[internal.scms.gitea#B19]]
 func commitPhaseToForgejoStatusState(commitPhase promoterv1alpha1.CommitStatusPhase) (forgejo.StatusState, error)
 func mapForgejoPullRequestToGetResult(existingPR *forgejo.PullRequest) scms.GetPullRequestResult
 func checkOpenPR(ctx context.Context, pr PullRequest, repo *promoterv1alpha1.GitRepository, prID int64) (bool, error)
@@ -110,7 +120,8 @@ func (pr *PullRequest) listAllRepoLabels(owner, repo string) ([]*forgejo.Label, 
 
 ## Behavior
 
-- **B1** Every rule of [[internal.scms.gitea]] (B1–B18) applies unchanged with these substitutions:
+- **B1** Every rule of [[internal.scms.gitea]] (B1–B19, including the paged `FindOpen` of B12 and
+  the decimal commit status ID of B6) applies unchanged with these substitutions:
   SDK `code.gitea.io/sdk/gitea` → `codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v2` (same function and
   option names: `NewClient`, `SetToken`, `SetBasicAuth`, `CreateStatus`, `CreatePullRequest`,
   `EditPullRequest`, `MergePullRequest`, `ListRepoPullRequests`, `GetPullRequest`, `AddIssueLabels`,
@@ -122,15 +133,24 @@ func (pr *PullRequest) listAllRepoLabels(owner, repo string) ([]*forgejo.Label, 
   `token or username/password required in secret for Forgejo SCM auth`;
   `forgejo refused to merge pull request <index>: <resp.Status>`. Unchanged:
   `missing token or user/password keys in the secret "<name>"`, `too many authentication methods in the secret "<name>", choose one between token or user/password`,
-  and all PR/label/status error prefixes.
+  and all PR/label/status error prefixes, including `failed to list pull requests (page <N>): %w` and
+  `no open pull request from "<source>" to "<target>" in the first 200 pages of open pull requests`.
 - **B3** `ApplyHTTPAuth`: token → `Authorization: token <token>`; else username+password →
   `Authorization: Basic base64(username:password)`; else the B2 error.
 - **B4** `Update` sends `EditPullRequestOption{Title: title, Body: description}` (the Forgejo SDK's
   `Body` is a plain string).
 - **B5** `GetGitHttpsRepoUrl` → `https://<spec.Forgejo.Domain>/<owner>/<name>.git`; `GetUrl` →
-  `https://<pr.domain>/<owner>/<repo>/pulls/<Status.ID>`; commit status ID stored in base 16.
+  `https://<pr.domain>/<owner>/<repo>/pulls/<Status.ID>`; commit status ID stored in decimal
+  (`strconv.FormatInt(id, 10)`).
 - **B6** Label listing pages by size 50 and stops on a short page (Forgejo, like Gitea, sends no `Link`
   header on label lists); a merge the SDK reports as not merged is an error (`refused to merge pull request`).
+
+## Examples
+
+- **EX1** `CommitStatus{foregejoClient: forgejo.NewClient(srv.URL, forgejo.SetForgejoVersion("")), k8sClient: fake}`
+  `.Set` for a `success` CommitStatus on repo `owner/repo`, sha `abc123`, name `ci`, against a server
+  answering `POST /api/v1/repos/owner/repo/statuses/abc123` with 201
+  `{"id":31,"status":"success","context":"ci"}` → returned `Status.Id == "31"`.
 
 ## Freedom
 

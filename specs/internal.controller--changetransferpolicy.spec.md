@@ -44,6 +44,10 @@ Each reconcile:
    [[internal.controller--changetransferpolicyhistory]] controller fills;
 7. honours restores made through `RestoreActiveCommit` objects ([[internal.controller--restoreactivecommit]]).
 
+It is woken by its own spec/annotation changes, by owned PullRequest and history changes, by
+RestoreActiveCommits, by an in-process enqueue channel, and directly by CommitStatus changes on the
+hydrated SHAs it has recorded (B60–B64).
+
 All status is written once per reconcile by `utils.HandleReconciliationResult` ([[internal.utils]]),
 which uses Server-Side Apply (SSA). Tests observe the behavior through Kubernetes objects, the fake SCM
 ([[internal.scms.fake]]), git, and events.
@@ -52,7 +56,9 @@ which uses Server-Side Apply (SSA). Tests observe the behavior through Kubernete
 
 - **PR labels of a CTP**: `promoterv1alpha1.PromotionStrategyLabel = KubeSafeLabel(ctp.Labels[PromotionStrategyLabel])`,
   `ChangeTransferPolicyLabel = KubeSafeLabel(ctp.Name)`, `EnvironmentLabel = KubeSafeLabel(ctp.Spec.ActiveBranch)`.
-  The "CTP's PRs" are the PullRequests in `ctp.Namespace` that match all three labels.
+  The "CTP's PRs" are the PullRequests in `ctp.Namespace` that match all three labels; the list
+  options are built by `ctpPullRequestListOptions(ctp)` (namespace + that label selector), which the
+  tests also call.
 - **CTP finalizer on PR**: `promoterv1alpha1.ChangeTransferPolicyPullRequestFinalizer`.
 - **CTP cleanup finalizer**: `promoterv1alpha1.ChangeTransferPolicyPullRequestCleanupFinalizer`, which
   is placed on the CTP itself.
@@ -73,9 +79,13 @@ import (
 	"context"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	promoterv1alpha1 "github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
 	acv1alpha1 "github.com/argoproj-labs/gitops-promoter/applyconfiguration/api/v1alpha1"
@@ -98,6 +108,10 @@ type ChangeTransferPolicyReconciler struct {
 	// EnqueuePR / EnqueueCTPH may be nil (tests build reconcilers without them).
 	EnqueuePR   PREnqueueFunc   // declared in pullrequest_controller.go
 	EnqueueCTPH CTPHEnqueueFunc // declared in changetransferpolicyhistory_controller.go
+
+	// legacyPullRequestNameOnly: when non-nil and it returns true for a policy, the policy names its
+	// PullRequest with the legacy (pre-0.52) name only (B63). suite_test.go sets this field by name.
+	legacyPullRequestNameOnly func(*promoterv1alpha1.ChangeTransferPolicy) bool
 
 	labelEvaluator prlabels.Evaluator // zero value usable
 }
@@ -126,9 +140,17 @@ type revertGate struct {
 	unblocked     bool
 }
 
+// Field-index names on ChangeTransferPolicy (B60, B64).
+const (
+	ctpProposedHydratedShaIndex = ".status.proposed.hydrated.sha"
+	ctpActiveHydratedShaIndex   = ".status.active.hydrated.sha"
+)
+
 func (r *ChangeTransferPolicyReconciler) calculateStatus(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy, gitOperations *git.EnvironmentOperations) error
 func (r *ChangeTransferPolicyReconciler) emitPromotionLifecycleEvents(ctp *promoterv1alpha1.ChangeTransferPolicy, prev *promoterv1alpha1.ChangeTransferPolicyStatus)
+func (r *ChangeTransferPolicyReconciler) setCommitStatusState(ctx context.Context, targetCommitBranchState *promoterv1alpha1.CommitBranchState, commitStatuses []promoterv1alpha1.CommitStatusSelector) error // B13
 func (r *ChangeTransferPolicyReconciler) setPullRequestState(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy) error
+func (r *ChangeTransferPolicyReconciler) pullRequestName(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy, gitRepo *promoterv1alpha1.GitRepository) (string, error) // B63
 func (r *ChangeTransferPolicyReconciler) handlePRFinalizerRemoval(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy, gitOperations *git.EnvironmentOperations) error
 func (r *ChangeTransferPolicyReconciler) writePromotionHistoryNote(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy, gitOperations *git.EnvironmentOperations, livePR *promoterv1alpha1.PullRequest) error
 func (r *ChangeTransferPolicyReconciler) createOrUpdatePullRequest(ctx context.Context, ctp *promoterv1alpha1.ChangeTransferPolicy, gitOperations *git.EnvironmentOperations, gate revertGate) (*promoterv1alpha1.PullRequest, error)
@@ -145,10 +167,17 @@ func assembleCommitMessageWithTrailers(base string, commitTrailers trailers) str
 func encodeTrailerDescription(description string) (string, error)
 func getFirstTrailerValue(trailers map[string][]string, key string) string // used by the CTPH controller
 func removeKnownTrailers(input string) string                             // used by the CTPH controller
-func pullRequestUpdateEnqueuesChangeTransferPolicyPredicate() predicate.Predicate
+func pullRequestUpdateEnqueuesChangeTransferPolicyPredicate() predicate.Predicate // B61
+func commitStatusPhaseChangedPredicate() predicate.Funcs                       // B62
+func changeTransferPoliciesForShas(ctx context.Context, c client.Client, shas ...string) []types.NamespacedName // B64
+func ctpPullRequestListOptions(ctp *promoterv1alpha1.ChangeTransferPolicy) *client.ListOptions                // Concepts
 
 // recommended internal helpers (names free)
 func pullRequestApplyOwnedByChangeTransferPolicy(pr *promoterv1alpha1.PullRequest, specStateOverride *promoterv1alpha1.PullRequestState, includeCTPFinalizer bool) *acv1alpha1.PullRequestApplyConfiguration
+func changeTransferPolicyPredicate() predicate.Predicate                          // B60 For predicate
+func enqueueChangeTransferPoliciesForCommitStatus(c client.Client) handler.Funcs   // B64
+func readyConditionStatus(pr *promoterv1alpha1.PullRequest) metav1.ConditionStatus // B61
+func readyConditionCurrent(pr *promoterv1alpha1.PullRequest) bool                  // B61
 ```
 
 RBAC markers (verbatim, on the reconciler):
@@ -233,7 +262,10 @@ RBAC markers (verbatim, on the reconciler):
   A missing proposed branch therefore fails before any metadata validation and emits no
   MissingProposedHydratorMetadata event.
 - **B11** Commit metadata (error `"failed to set commit metadata: %w"` around any failure):
-  - `status.active.dry = GetShaMetadataFromFile(activeSha, activePath)`;
+  - `status.active.dry = GetShaMetadataFromFile(activeSha, activePath)`. The dry references come from
+    [[internal.git]], which already clears a reference's `commit.sha` / `commit.repoURL` when it would
+    fail the CommitMetadata CRD validation and keeps the reference (e.g. `commit.subject`), so the status
+    apply succeeds; this unit copies the metadata as returned and does not filter references itself;
   - `status.proposed.dry = GetShaMetadataFromFile(proposedSha, activePath)`;
   - `status.active.hydrated = GetShaMetadataFromGit(activeSha)`, with
     `Body = removeKnownTrailers(Body)`;
@@ -257,8 +289,11 @@ RBAC markers (verbatim, on the reconciler):
     message is then `Reconciliation failed: failed to calculate ChangeTransferPolicy status: proposed branch ...`.
 - **B13** Commit statuses: first for `status.active` with `spec.activeCommitStatuses`, then for
   `status.proposed` with `spec.proposedCommitStatuses`. For each selector, in spec order:
+  - This is `setCommitStatusState(ctx, branchState, selectors)`. It uses only `r.List` (tests build the
+    reconciler with just a fake `Client` that has the `.spec.sha` index, and no Recorder).
   - List `CommitStatus` across all namespaces (no namespace option) with label
-    `promoterv1alpha1.CommitStatusLabel = KubeSafeLabel(key)` and field selector
+    `promoterv1alpha1.CommitStatusLabel = key` (the key verbatim, NOT passed through `KubeSafeLabel`:
+    the CRD restricts keys to valid label values and gate controllers stamp the raw key) and field selector
     `.spec.sha = <that branch's hydrated sha>`. The `.spec.sha` field index on `CommitStatus` is
     registered by the PromotionStrategy controller's `SetupWithManager`
     ([[internal.controller--promotionstrategy#B13]]), not by this unit or the CommitStatus controller;
@@ -268,6 +303,9 @@ RBAC markers (verbatim, on the reconciler):
   - With more than one match, use `{Key, Phase: "pending"}` and remember
     `NewTooManyMatchingShaError(key, items)`.
   - With no match, use `{Key, Phase: "pending", Description: "Waiting for status to be reported"}`.
+  - Keys are matched exactly: `soak.time`, `my_check` and `a--b` each find the CommitStatus labelled
+    with that same value, and keys that differ only in punctuation (`my_check`, `my.check`, `my-check`)
+    never read each other's CommitStatus (the unmatched ones report `pending`).
   - The branch's `CommitStatuses` slice is replaced with exactly these entries. It is non-nil and empty
     when there are no selectors.
   - If a TooManyMatchingShaError was remembered, return it after the replacement. The caller emits
@@ -289,9 +327,14 @@ RBAC markers (verbatim, on the reconciler):
     and `MergedTargetSha` from the PR status. No other field is touched (`PRMergeTime` and any field
     already in `status.pullRequest` keep their values; there is no `externallyMergedOrClosed` field to
     copy). List error → `"failed to list PullRequests for ChangeTransferPolicy %q status update: %w"`.
-  - If that PR has a deletion timestamp and still carries the CTP finalizer on PR, call
-    `r.enqueueFunc(ns, name)` when it is non-nil. This makes the CTP reconcile again after the status
-    is persisted, so B30 can release the finalizer.
+  - If that PR has a deletion timestamp, still carries the CTP finalizer on PR, **and**
+    `pullRequestStatusIsFinalized(pr)` is true (its deletion outcome is recorded: closed, unknown, empty
+    ID, or merged with a non-empty mergedTargetSha), call `r.enqueueFunc(ns, name)` when it is non-nil.
+    This makes the CTP reconcile again after the status is persisted, so B30 can release the
+    finalizer. While the outcome is not recorded (merged without mergedTargetSha, `merged-or-closed`,
+    `open`), do NOT enqueue: B30 would only keep the finalizer, and the PullRequest controller's status
+    update that records the outcome wakes the CTP through B61. The status copy above happens in every
+    case.
 
 ### Events on transitions
 
@@ -376,18 +419,7 @@ RBAC markers (verbatim, on the reconciler):
      merged PR be noticed and deleted quickly. List errors are only logged. Then return `nil, nil`.
   2. If `skipPullRequestAfterRevert` (B48) returns true, return `nil, nil`. Its error is returned as is.
   3. Get the GitRepository named by `spec.repositoryReference`, with error `"failed to get GitRepository %q: %w"`.
-     Compute `prName = utils.KubeSafeUniqueName(utils.GetPullRequestName(owner, name, proposedBranch, activeBranch))`,
-     where (owner, name) is the first set provider in this order:
-     - GitHub (Owner, Name);
-     - GitLab (Namespace, Name);
-     - Forgejo (Owner, Name);
-     - Gitea (Owner, Name);
-     - Fake (Owner, Name);
-     - BitbucketCloud (Owner, Name);
-     - BitbucketDataCenter (Project, Name);
-     - AzureDevOps (Project, Name).
-
-     With none set, the error is `errors.New("unsupported git repository type")`.
+     Compute `prName = r.pullRequestName(ctx, ctp, gitRepo)` (B63); its error is returned unwrapped.
   4. Find the PromotionStrategy. It is the owner reference with Kind `PromotionStrategy` and
      `Controller=true`; Get it, with error `"failed to get PromotionStrategy %q in namespace %q: %w"`,
      wrapped as `"failed to get PromotionStrategy for template: %w"`. With no such owner it is nil.
@@ -572,6 +604,13 @@ RBAC markers (verbatim, on the reconciler):
   `"failed to list PullRequests for ChangeTransferPolicy %s and Environment %s: %w"`.
   - More than 1 PR returns `tooManyPRsError`; any count other than 1 returns `nil, nil`.
   - If `status.state != open` or `spec.state != open`, return the PR with no error.
+  - If `pr.Spec.MergeSha != ctp.Status.Proposed.Hydrated.Sha`, return the PR with no error and do NOT
+    apply `merged` (log only, no event). The checks passed for the current proposed commit, but this PR
+    still names another one, e.g. B33 returned early because the proposed and active dry SHAs match
+    after the DRY branch was rewound to the live version, or the cached copy predates the B33 refresh.
+    Marking it merged would ask the SCM for a merge it refuses, and `spec.state` would stay merged when
+    a later dry commit refreshes mergeSha, merging that commit without its own checks. This check runs
+    before the empty-ID check.
   - If `status.id == ""`, return the PR and an error. When its Ready condition is False the error is
     `"cannot merge PullRequest without an ID: PullRequest not ready: <reason>: <message>"`, otherwise
     `"cannot merge PullRequest %q without an ID"`.
@@ -609,9 +648,10 @@ RBAC markers (verbatim, on the reconciler):
 ### Watches
 
 - **B60** `SetupWithManager(ctx, mgr)`:
-  - Register field indexes on ChangeTransferPolicy: `.status.proposed.hydrated.sha` and
-    `.status.active.hydrated.sha`, each returning the single SHA. The error is
-    `"failed to set field index for <field>: %w"`.
+  - Register field indexes on ChangeTransferPolicy: `ctpProposedHydratedShaIndex`
+    (`.status.proposed.hydrated.sha`) and `ctpActiveHydratedShaIndex` (`.status.active.hydrated.sha`),
+    each returning the single SHA (also `""`). The error is `"failed to set field index for <field>: %w"`
+    with the literal field string. B64 and the webhook server ([[internal.webhookreceiver]]) use them.
   - Read the rate limiter and the max concurrent reconciles with
     `settings.GetRateLimiterDirect[ChangeTransferPolicyConfiguration, ctrl.Request]` and
     `GetMaxConcurrentReconcilesDirect`. The errors are `"failed to get ChangeTransferPolicy rate limiter: %w"`
@@ -619,7 +659,16 @@ RBAC markers (verbatim, on the reconciler):
   - Create a `chan event.GenericEvent` with buffer 1024. `r.enqueueFunc(ns, name)` sends a GenericEvent
     for a bare CTP object with that key. When the buffer is full it logs and then blocks.
   - The controller:
-    - `For(ChangeTransferPolicy)` with `predicate.Or(GenerationChangedPredicate, AnnotationChangedPredicate)`;
+    - `For(ChangeTransferPolicy)` with `changeTransferPolicyPredicate()` =
+      `predicate.Or(GenerationChangedPredicate, AnnotationChangedPredicate)` (webhooks wake a CTP by
+      bumping an annotation);
+    - `Watches(CommitStatus, enqueueChangeTransferPoliciesForCommitStatus(mgr.GetClient()))` with
+      `commitStatusPhaseChangedPredicate()` (B62, B64). CommitStatuses are not owned by CTPs; they are
+      matched by SHA. Waking on the CommitStatus **spec** (which B13 reads), not on its SCM publish,
+      means a gate's result reaches the CTP even while the SCM is slow or unavailable: with no manual
+      enqueue and no SCM publish, a CommitStatus on the active hydrated SHA moving pending → success →
+      failure is reflected in `status.active.commitStatuses` well before the periodic requeue. No other
+      controller needs to bump an annotation on the CTP for CommitStatus changes;
     - `Owns(PullRequest)` with `pullRequestUpdateEnqueuesChangeTransferPolicyPredicate()`;
     - `Owns(ChangeTransferPolicyHistory)` on Delete only, so a deleted history object is recreated
       at once;
@@ -635,10 +684,65 @@ RBAC markers (verbatim, on the reconciler):
     - the generation differs;
     - presence of the CTP finalizer on PR differs (changes to other finalizers are ignored);
     - `status.state` differs;
+    - `status.mergedTargetSha` differs (SCMs that do not return the merge commit SHA from a merge, e.g.
+      Gitea/Forgejo, leave it empty when the PR is marked merged; the PullRequest controller reads it
+      back after the delete, with `status.state` unchanged, and that is what makes the deletion outcome
+      final for B15/B30);
     - `status.id` went from `""` to non-empty;
-    - the Ready condition's status differs, counting a missing condition as `""`.
+    - the Ready condition's status differs, counting a missing condition as `""` (`readyConditionStatus`);
+    - the Ready condition caught up: `!readyConditionCurrent(old) && readyConditionCurrent(new)`, where
+      `readyConditionCurrent(pr)` is true when pr has a Ready condition whose `observedGeneration ==
+      pr.Generation`. (A CTP reconcile between a PR spec patch and the PR controller's next reconcile
+      inherits a "not up to date" Ready; the catch-up usually leaves the status unchanged.)
   - Otherwise Update returns false. That includes url-only changes, creation-time churn, changes to the
-    Ready reason or message only, and observedGeneration. This prevents a CTP to PR feedback loop.
+    Ready reason, message or lastTransitionTime only, Ready observedGeneration changes while the
+    condition is still behind (or was already current), `status.observedGeneration`, and `status.id`
+    changes after it was set. This prevents a CTP to PR feedback loop.
+- **B62** `commitStatusPhaseChangedPredicate()` is a `predicate.Funcs`:
+  - Create: true, except `false` when `e.IsInInitialList` (every CTP is reconciled at start through its
+    own informer and reads current CommitStatus state).
+  - Update: false when either object is not a `*CommitStatus`. Otherwise true when any of:
+    - `(old.spec.phase == success) != (new.spec.phase == success)` (crossing the success boundary:
+      pending↔success, failure↔success, success→failure; pending↔failure is NOT passed);
+    - `spec.sha` differs;
+    - the `promoterv1alpha1.CommitStatusLabel` label value differs.
+
+    Description-only, URL-only and status-only updates return false.
+  - Delete: true. Generic: false.
+  - Dropped updates (pending↔failure, description/URL edits) leave the copies in CTP status behind
+    until the next reconcile; that is accepted.
+- **B63** `pullRequestName(ctx, ctp, gitRepo)` returns the PullRequest object name for the CTP:
+  - `name = utils.PullRequestName(gitRepo, proposedBranch, activeBranch)` (error
+    `"failed to get PullRequest name: %w"`) and `legacyName = utils.LegacyPullRequestName(gitRepo,
+    proposedBranch, activeBranch)` (error `"failed to get legacy PullRequest name: %w"`), both from
+    [[internal.utils]] (an unsupported GitRepository type is their `unsupported git repository type`
+    error).
+  - If `r.legacyPullRequestNameOnly != nil && r.legacyPullRequestNameOnly(ctp)`: return `legacyName`
+    (no lookups).
+  - If `legacyName == name`: return `name`.
+  - Get `ctp.Namespace/name`: found → return `name`; a non-NotFound error →
+    `"failed to get PullRequest %q: %w"` (name).
+  - Get `ctp.Namespace/legacyName`: NotFound → return `name`; other error →
+    `"failed to get PullRequest %q: %w"` (legacyName).
+  - If that legacy-named PR is not controlled by `ctp` (`metav1.IsControlledBy`; legacy names could
+    collide between policies) → return `name`; otherwise return `legacyName`.
+
+  So an open promotion keeps its legacy-named PullRequest until it is gone (otherwise the PullRequest
+  controller would adopt the same SCM pull request into a second object and B15/B30/B53 would hit
+  `tooManyPRsError`), and a PR under the new name always wins.
+- **B64** `enqueueChangeTransferPoliciesForCommitStatus(c)` returns `handler.Funcs` whose Create and
+  Delete enqueue `changeTransferPoliciesForShas(ctx, c, cs.Spec.Sha)` and whose Update enqueues
+  `changeTransferPoliciesForShas(ctx, c, old.Spec.Sha, new.Spec.Sha)` (policies on the previous SHA
+  are woken too: for them the status disappeared, which reads as pending). Non-CommitStatus objects
+  are skipped. Each key is added as a `reconcile.Request`.
+  `changeTransferPoliciesForShas(ctx, c, shas...)`:
+  - skips `""` SHAs entirely (the indexes file every CTP without a recorded SHA under `""`);
+  - for each SHA, lists ChangeTransferPolicies across all namespaces with
+    `client.MatchingFields{ctpActiveHydratedShaIndex: sha}` and then `ctpProposedHydratedShaIndex`
+    (`client.UnsafeDisableDeepCopy` allowed); a List error is logged and that lookup skipped;
+  - returns each matching `types.NamespacedName` once (deduplicated), in first-seen order; with no
+    match it returns an empty (non-nil or nil) slice.
+
 
 ## Errors
 
@@ -676,7 +780,7 @@ RBAC markers (verbatim, on the reconciler):
 
 - **EX1** Proposed dry `abc1234…` and active dry `def…`, no gates, autoMerge true, fake GitRepository
   `owner/repo`. The result is PullRequest
-  `KubeSafeUniqueName(GetPullRequestName("owner","repo","environment/dev-next","environment/dev"))`
+  `utils.PullRequestName(gitRepo, "environment/dev-next", "environment/dev")` (B63)
   with the PR labels of a CTP, `spec.mergeSha` = the proposed hydrated tip, and `spec.state` open, then
   merged. After the SCM merge, the PR is deleted. CTP `status.pullRequest.state` becomes `merged`, a
   note on the merge commit holds `Pull-request-id`, the hydrated-proposed SHA and the merge
@@ -699,8 +803,9 @@ RBAC markers (verbatim, on the reconciler):
   this unit.
 - Original behaviour: `mergePullRequests` (B53) re-applies the PR object from the cached List. When the
   informer cache has not yet seen the B33 apply made earlier in the same reconcile, that apply sends
-  the older spec (commit message/trailers, mergeSha) back with ForceOwnership. Tests do not observe
-  this. A rewrite MAY prefer the object returned by B33 when its name matches, as long as the
+  the older spec (commit message/trailers, mergeSha) back with ForceOwnership; when that stale copy's
+  mergeSha is not the current proposed hydrated SHA, B53 now declines to merge it in that reconcile.
+  Tests do not observe the stale re-apply. A rewrite MAY prefer the object returned by B33 when its name matches, as long as the
   `mergePullRequests(ctx, ctp, gate)` signature is unchanged (e.g. by keeping the applied PR in a
   local and checking it inside Reconcile before the call).
 - Original behaviour: `r.Recorder` is used without a nil check. Tests construct the reconciler with
@@ -729,6 +834,19 @@ RBAC markers (verbatim, on the reconciler):
 
   const healthCheckCSKey = "health-check" // also used by promotionstrategy_controller_test.go
   ```
+- `legacyPullRequestNameOnly` is a test hook: `suite_test.go` builds the suite's reconciler with
+  `legacyPullRequestNameOnly: func(ctp) bool { _, ok := legacyPullRequestNamePolicies.Load(ctp.UID); return ok }`,
+  and the rollback-recovery spec stores a policy UID there to make it name its PullRequest the pre-0.52
+  way. Observed with the fake SCM: the policy then creates a legacy-named second PullRequest that
+  adopts the same SCM pull request, and Ready becomes False with `found more than one open PullRequest`
+  (B39). After the SCM pull request is closed both PRs are deleted and held only by the CTP finalizer on
+  PR. Clearing the finalizers of the new-name PR lets the CTP release the legacy one (B30) and open a
+  fresh legacy-named PR for a new SCM pull request (Ready True); clearing the legacy one instead leaves
+  the policy stuck (it opens a new legacy-named PR while the other is still deleting). These follow from
+  B15, B30, B33 and B63; there is no special recovery code. See `docs/upgrading.md` (0.52, "Rolling back").
+- Accepted risk of B64: a CTP records a new hydrated SHA only when the reconcile that discovers it ends,
+  so a CommitStatus change for that SHA made during that reconcile maps to no policy, and the policy
+  keeps the phase it read until its next reconcile (at most one requeue interval).
 - The CTPH unit tests in `changetransferpolicy_controller_test.go` call `buildHistoryEntry`,
   `calculateHistory`, `decodeTrailerDescription`, `getCommitStatusKeysFromTrailers` and
   `populate*CommitStatuses`. Those functions are specified in

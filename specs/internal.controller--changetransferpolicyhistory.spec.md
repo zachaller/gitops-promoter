@@ -29,7 +29,7 @@ it, and it is named `utils.GetChangeTransferPolicyHistoryName(ctp.Name)`. Its sp
 `repositoryReference`, `activeBranch` and `activePath`. This controller rebuilds `status.history`, the
 newest-first list of recent promotions of the active branch, from git alone:
 
-- the first-parent rev-list of `origin/<activeBranch>`;
+- the first-parent rev-list of the clone's remote-tracking ref of `<activeBranch>` (`refs/remotes/origin/<activeBranch>`);
 - for each commit, the promotion-history git note (`git.PromoterHistoryNotesRef`, a JSON map of
   trailer key to values), or the commit message trailers when there is no note.
 
@@ -157,8 +157,9 @@ RBAC markers (verbatim):
 
 - **B10** `calculateHistory`:
   1. `FetchNotes`, with error `"failed to fetch git notes: %w"`.
-  2. `shas := GetRevListFirstParent(ctx, "origin/"+activeBranch, promoterv1alpha1.MaxPromotionHistory)`,
-     newest first, with error `"failed to get rev-list commit history for active branch %q: %w"`.
+  2. `shas := GetRevListFirstParent(ctx, git.TrackingRef(activeBranch), promoterv1alpha1.MaxPromotionHistory)`,
+     newest first (`git.TrackingRef` gives the full name `refs/remotes/origin/<activeBranch>`, so a tag
+     named `origin/<activeBranch>` cannot shadow the branch; [[internal.git]]), with error `"failed to get rev-list commit history for active branch %q: %w"`.
   3. Prefetch:
      - `LoadCommitAndMetadataBlobs(ctx, activePath, shas...)`, with error
        `"failed to prefetch history commit objects: %w"`;

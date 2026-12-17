@@ -120,10 +120,12 @@ func SecretDataTransformForTest() toolscache.TransformFunc
 - **B9** When not installed, return `opts` unchanged (same map, Application key absent), nil error.
 - **B10** When installed, return a copy of `opts` whose `ByObject` is a NEW map (the input map MUST NOT
   be mutated) containing all original entries plus `UnpartitionedApplicationObject()` →
-  `cache.ByObject{Label: labels.Everything()}`.
+  `cache.ByObject{Label: labels.Everything(), Transform: ctrlcache.TransformStripManagedFields()}`.
 - **B11** `ProviderClusterCacheOptions` returns options whose `ByObject` has exactly one entry:
-  `UnpartitionedApplicationObject()` → `cache.ByObject{UnsafeDisableDeepCopy: <pointer to true>}` with
-  `Label` nil and no `DefaultLabelSelector`.
+  `UnpartitionedApplicationObject()` → `cache.ByObject{UnsafeDisableDeepCopy: <pointer to true>,
+  Transform: ctrlcache.TransformStripManagedFields()}` with `Label` nil and no `DefaultLabelSelector`.
+  The Transform MUST be non-nil and, applied to an `*argocd.Application` with non-empty
+  `ManagedFields`, MUST return an `*argocd.Application` (no error) whose `ManagedFields` is empty.
 - **B12** The Secret transform first applies `ctrlcache.TransformStripManagedFields()` (returning its
   error if any). Non-`*corev1.Secret` results are returned as is (the identical object).
 - **B13** For a Secret with empty `Data` and empty `StringData`, return it unchanged.
@@ -132,6 +134,8 @@ func SecretDataTransformForTest() toolscache.TransformFunc
   namespace, labels…) is preserved. The same (mutated) secret pointer is returned.
 - **B15** Each call to `SecretDataTransformForTest` / the internal constructor returns a new transform
   function; behavior is identical to the one installed on the Secret ByObject entry.
+- **B16** Both Argo CD Application entries (host, B10, and provider clusters, B11) strip
+  `metadata.managedFields` before objects enter the informer store; the controller never reads them.
 
 ## Literals
 

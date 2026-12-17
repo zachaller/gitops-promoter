@@ -13,6 +13,7 @@ generated: []
 tests:
   - internal/scms/bitbucket_cloud/bitbucket_cloud_suite_test.go
   - internal/scms/bitbucket_cloud/domain_test.go
+  - internal/scms/bitbucket_cloud/utils_test.go
 test_cmd: go test ./internal/scms/bitbucket_cloud/
 depends_on:
   - api.v1alpha1
@@ -27,7 +28,8 @@ Implements [[internal.scms]] for Bitbucket Cloud with an OAuth bearer token (rep
 access token), using `github.com/ktrysmt/go-bitbucket` v0.10. An optional domain override sends API
 calls to `https://<domain>/2.0` and builds web/git links on that host (used by [[test.scmserver]]).
 Bitbucket Cloud has no PR labels: label methods always fail. The SDK returns decoded JSON as
-`map[string]any` and errors as `*bitbucket.UnexpectedResponseStatusError` without response metadata.
+`map[string]any` and non-2xx responses as `*bitbucket.UnexpectedResponseStatusError`, which carries
+the response `StatusCode` (and `Status` text).
 
 ## API
 
@@ -117,7 +119,7 @@ func NewBitbucketCloudCommitStatusProvider(k8sClient client.Client, secret v1.Se
 func (cs *CommitStatus) Set(ctx context.Context, commitStatus *v1alpha1.CommitStatus) (*v1alpha1.CommitStatus, error)
 
 // Internal helpers (names free):
-func parseErrorStatusCode(err error, defaultStatusCode int) int           // B5
+func parseErrorStatusCode(err error, defaultStatusCode int) int           // B5; called by tests (utils_test.go, package bitbucket_cloud)
 func phaseToBuildState(phase v1alpha1.CommitStatusPhase) string           // B6
 func buildStateToPhase(buildState string) v1alpha1.CommitStatusPhase      // B6
 func isFullGitCommitHash(s string) bool                                    // B17
@@ -137,9 +139,10 @@ func (pr *PullRequest) resolveCommitHash(ctx context.Context, repo *v1alpha1.Git
   else `Authorization: Bearer <token>`.
 - **B4** `GetGitHttpsRepoUrl` → `<webBaseURL(domainFromScmProvider(p))>/<owner>/<name>.git`
   (owner/name from `repo.Spec.BitbucketCloud`); `""` if `url.Parse` fails. A domain may include a port.
-- **B5** `parseErrorStatusCode(err, def)`: nil → `def`; not a `*bitbucket.UnexpectedResponseStatusError`
-  → 500; else by message prefix `400`→400, `401`→401, `404`→404, `409`→409, anything else → 500.
-  Used for metrics and to detect 404.
+- **B5** `parseErrorStatusCode(err, def)`: nil → `def`; err is or wraps (found with `errors.As`) a
+  `*bitbucket.UnexpectedResponseStatusError` with non-zero `StatusCode` → that `StatusCode`, whatever
+  its value (e.g. 400, 403, 404, 422, 429, 502, 503); any other error, or a `StatusCode` of 0 → 500.
+  It MUST NOT parse the message text. Used for metrics and to detect 404.
 - **B6** Phase → state: success→`SUCCESSFUL`, pending→`INPROGRESS`, other→`FAILED`. State → phase:
   `SUCCESSFUL`→success, `INPROGRESS`→pending, other→failure.
 - **B7** Error formatting for SDK errors in every method below: if the error is a

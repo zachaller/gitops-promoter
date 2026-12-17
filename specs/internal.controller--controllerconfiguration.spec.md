@@ -153,3 +153,9 @@ func controllerConfigurationInstallNamespacePredicate(namespace string) predicat
   ```
 - The tests call `Reconcile` directly with a fake recorder; this reconciler is not registered in the
   shared envtest suite.
+- The context `When HandleReconciliationResult repeats an unchanged reconcile` does not call this reconciler:
+  it creates a ControllerConfiguration in namespace `ready-transition-time` and drives
+  `utils.RemoveReadyCondition` + `utils.HandleReconciliationResult` by hand to check that an unchanged
+  reconcile keeps the Ready `lastTransitionTime` and `resourceVersion` ([[internal.utils]] behaviour). It
+  relies only on B7's namespace predicate (objects outside the install namespace are never reconciled) and on
+  `loadShippedControllerConfigurationForTests`.

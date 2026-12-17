@@ -175,10 +175,13 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
      .spec.sha: %w`).
   2. `RegisterGatePromotionStrategyRefFieldIndexes(ctx, mgr.GetFieldIndexer())`
      ([[internal.controller--core]]); its error is returned as is.
-  3. Read rate limiter and max concurrent reconciles with
+  3. `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.ChangeTransferPolicy{})`
+     ([[internal.utils]]; registers the `utils.ControllerOwnerUIDField` index on CTPs, idempotent per indexer and
+     type); error wrapped as `PromotionStrategy controller: %w`. B19 lists by this index, so it MUST be registered.
+  4. Read rate limiter and max concurrent reconciles with
      `settings.GetRateLimiterDirect[PromotionStrategyConfiguration, ctrl.Request]` /
      `settings.GetMaxConcurrentReconcilesDirect[PromotionStrategyConfiguration]` (errors wrapped).
-  4. `For(&PromotionStrategy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))`,
+  5. `For(&PromotionStrategy{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))`,
      `Owns(&ChangeTransferPolicy{})` (any CTP change, including status, re-reconciles the owning PS),
      `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`. No other watches.
 
@@ -219,7 +222,9 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
   → `failed to apply ChangeTransferPolicy %q: %w`. The file `promotionstrategy_controller.go` MUST
   contain exactly one call expression `utils.StampInstanceIDLabel(...)` (a structural test counts it,
   with the utils package imported under the name `utils`).
-- **B19** Orphans: list CTPs in the PS namespace with label `PromotionStrategyLabel =
+- **B19** Orphans: list CTPs in the PS namespace with both
+  `client.MatchingFields{utils.ControllerOwnerUIDField: string(ps.GetUID())}` (the controller-owner index from
+  B13 step 3, so only CTPs this PS controls are visited) and label `PromotionStrategyLabel =
   utils.KubeSafeLabel(ps.Name)`; for each whose name is not one of the CTPs from B7 and that
   `metav1.IsControlledBy(ctp, ps)`: delete it (NotFound ignored; other error →
   `failed to delete orphaned ChangeTransferPolicy %q: %w`) and emit a `Normal` event on the PS,
@@ -354,5 +359,14 @@ hydrated commit time; notes shown as note.drySha, file as dry.sha):
   level, so such a PS fails to apply its CTPs (API server rejects the duplicate map key) instead of
   merging them.
 - Original behaviour: the hourly sweep timer (S4) is never stopped; it lives as long as the process.
+- The `PromotionStrategy commit status key validation` table in the test file (keys such as `argocd-health`,
+  `soak.time`, `my_check`, `a--b`, `Deploy.Freeze`, `x` accepted; `env_`, `env-`, `-env`, `.env`, `my key`,
+  `team/check` rejected as Invalid mentioning `spec.activeCommitStatuses[0].key`) is CRD validation from
+  [[api.v1alpha1]] markers (keys must be valid label values), not behaviour of this controller.
+- The `re-hydration without a new dry SHA` end-to-end specs (re-hydrated manifests and note-only advances wait
+  on the proposed branch and open no PR until a manifest-changing dry commit promotes them) exercise the CTP
+  unit; they use the shared suite helpers `rehydrateEnvironmentWithoutDryChange`, `gitShowPathAtRef`,
+  `addNoteToEnvironment` ([[internal.controller--core]]). PullRequest names in this file are looked up as
+  `scmTarget.prName(...)` directly (the helper already returns the object name).
 - `DependentsSuccessfulCommitStatusKey` must stay `dependents-successful` (asserted; defined in
   [[api.v1alpha1]]).

@@ -136,6 +136,7 @@ generated:
   - applyconfiguration/api/v1alpha1/webrequestcommitstatus.go
   - applyconfiguration/api/v1alpha1/webrequestcommitstatusconfiguration.go
   - applyconfiguration/api/v1alpha1/webrequestcommitstatusenvironmentstatus.go
+  - applyconfiguration/api/v1alpha1/webrequestcommitstatuslastrequest.go
   - applyconfiguration/api/v1alpha1/webrequestcommitstatuslastsuccessfulshaitem.go
   - applyconfiguration/api/v1alpha1/webrequestcommitstatusphaseperbranchitem.go
   - applyconfiguration/api/v1alpha1/webrequestcommitstatuspromotionstrategycontextstatus.go

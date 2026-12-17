@@ -33,9 +33,10 @@ depends_on:
 A `CommitStatus` is the promoter's record of one named check (`spec.name`) on one commit (`spec.sha`) of a
 GitRepository. Users and the gate controllers (Timed/Git/WebRequest/ArgoCD/Scheduled/DependentsSuccessful
 CommitStatus) write the **spec**; this controller mirrors it into **status** and, when `spec.publishTo`
-contains `scm`, posts it to the SCM provider of the referenced GitRepository. It then nudges the
-ChangeTransferPolicies whose proposed/active hydrated SHA is the old or new SHA, so promotion gating reacts
-immediately. Most of the unit's held-out test file exercises CRD validation ([[api.v1alpha1]]), which this
+contains `scm`, posts it to the SCM provider of the referenced GitRepository. It does not wake
+ChangeTransferPolicies itself: those watch CommitStatus spec changes directly
+([[internal.controller--changetransferpolicy]]). A CommitStatus whose current generation was already published
+successfully is not re-sent to the SCM (B10), so controller restarts do not repeat SCM writes. Most of the unit's held-out test file exercises CRD validation ([[api.v1alpha1]]), which this
 unit does not implement; the reconciler-observable assertion is EX1.
 
 ## Concepts
@@ -58,10 +59,6 @@ type CommitStatusReconciler struct {
 	Scheme      *runtime.Scheme
 	Recorder    events.EventRecorder
 	SettingsMgr *settings.Manager
-
-	// EnqueueCTP is a function to enqueue CTP reconcile requests without modifying the CTP object.
-	// May be nil (then no enqueue happens).
-	EnqueueCTP CTPEnqueueFunc
 }
 
 //+kubebuilder:rbac:groups=promoter.argoproj.io,resources=commitstatuses,verbs=get;list;watch
@@ -77,6 +74,10 @@ func (r *CommitStatusReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 // SetupWithManager registers the controller (B9).
 func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error
+
+// commitStatusAlreadyPublished reports whether the last successful reconcile already published exactly the
+// current spec (B10). Called directly by the unit's tests.
+func commitStatusAlreadyPublished(cs *promoterv1alpha1.CommitStatus) bool
 ```
 
 ## Behavior
@@ -88,11 +89,14 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
   only mutates `cs.Status` in memory.
 - **B2** Get the CommitStatus; not found → `(ctrl.Result{}, nil)`; other error →
   `failed to get CommitStatus %q: %w` (req.Name).
-  Then `previousReady = utils.RemoveReadyCondition(&cs)` and `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`
-  (error returned as is).
+  Then compute `alreadyPublished := commitStatusAlreadyPublished(&cs)` (B10) **before** removing the Ready
+  condition (the check reads it), then `previousReady = utils.RemoveReadyCondition(&cs)` and
+  `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)` (error returned as is).
 - **B3** If `spec.sha` or `spec.phase` is empty → return `(ctrl.Result{}, nil)` without touching the SCM
   (normally impossible because of CRD validation).
-- **B4** Remember `oldSha := cs.Status.Sha` (the SHA last recorded in status, before this reconcile).
+- **B4** WHEN `alreadyPublished` is true THEN the reconcile MUST NOT build a provider, call the SCM, or change
+  `status.sha`/`status.phase`/`status.id`, and MUST NOT emit the `CommitStatusSet` event; it returns
+  `(ctrl.Result{}, nil)` (B1 still re-applies status with a fresh Ready=True). B5/B6 apply only when it is false.
 - **B5** If the CommitStatus does **not** publish to SCM (B-concept): set `status.sha = spec.sha`,
   `status.phase = spec.phase`, `status.id = ""`. No GitRepository, ScmProvider or Secret is read, so this works
   even when the referenced GitRepository does not exist.
@@ -128,23 +132,25 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
   check: a GitHub ScmProvider with a GitRepository that lacks `spec.github` panics (recovered by B1's handler into
   `Reconciliation failed: panic in reconciliation: ...`). A rewrite MAY return an error instead; tests do not
   cover it.
-- **B8** After B5/B6, trigger ChangeTransferPolicy reconciles: list `ChangeTransferPolicy` objects (all namespaces,
-  via the manager cache) with field selectors `.status.active.hydrated.sha` = oldSha, `.status.active.hydrated.sha` =
-  spec.sha, `.status.proposed.hydrated.sha` = oldSha, `.status.proposed.hydrated.sha` = spec.sha (the indexes are
-  registered by [[internal.controller--changetransferpolicy]]); `oldSha` is used as is even when empty (the
-  "old sha" lists then match CTPs whose recorded hydrated sha is empty — no special case); merge the four lists
-  de-duplicated (`utils.UpsertChangeTransferPolicyList`) and, if `r.EnqueueCTP != nil`, call
-  `r.EnqueueCTP(ctp.Namespace, ctp.Name)` for each. List errors → `failed to list ChangeTransferPolicy with old sha
-  %q: %w` / `... with new sha %q: %w`, wrapped again by Reconcile as
-  `failed to trigger reconcile of ChangeTransferPolicy via CommitStatus: %w`. Finally emit a `Normal` event on the CommitStatus with reason
+- **B8** After B5/B6 (i.e. not already published), emit a `Normal` event on the CommitStatus with reason
   `constants.CommitStatusSetReason` (`CommitStatusSet`), action `SettingCommitStatus`, message
-  `Commit status <cs.Name> set to <spec.phase> for hash <spec.sha>`; return `(ctrl.Result{}, nil)` (no periodic requeue).
+  `Commit status <cs.Name> set to <spec.phase> for hash <spec.sha>`; return `(ctrl.Result{}, nil)` (no periodic
+  requeue). The reconciler MUST NOT list or enqueue ChangeTransferPolicies: CTPs watch CommitStatus spec changes
+  themselves ([[internal.controller--changetransferpolicy]]), so they see a new phase without waiting for the SCM
+  publish.
 - **B9** `SetupWithManager`: rate limiter and max concurrency from
   `settings.GetRateLimiterDirect[promoterv1alpha1.CommitStatusConfiguration, ctrl.Request]` and
   `settings.GetMaxConcurrentReconcilesDirect[promoterv1alpha1.CommitStatusConfiguration]` (errors wrapped);
   `For(&CommitStatus{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))` — only spec changes
   trigger reconciles, never this controller's own status writes; `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`.
   No other watches.
+- **B10** `commitStatusAlreadyPublished(cs)` MUST return true iff all hold:
+  `cs.Status.ObservedGeneration == cs.Generation`, `cs.Status.Sha == cs.Spec.Sha`,
+  `cs.Status.Phase == cs.Spec.Phase`, and `cs.Status.Conditions` has a `Ready` condition
+  (`promoterConditions.Ready`) whose status is `True`. A missing or non-True Ready condition, a generation bump
+  (any spec edit, e.g. description or URL), or a SHA/phase mismatch → false. Consequence (intended): a status
+  deleted on the SCM side, or a GitRepository repointed at another repository, is not republished on restart;
+  only a spec edit republishes.
 
 ## Literals
 
@@ -153,12 +159,12 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
 | **L1** | field owner | `constants.CommitStatusControllerFieldOwner` |
 | **L2** | event reason | `CommitStatusSet` (`constants.CommitStatusSetReason`) |
 | **L3** | event message | `Commit status %s set to %s for hash %s` (name, spec.phase, spec.sha) |
-| **L4** | CTP field indexes | `.status.active.hydrated.sha`, `.status.proposed.hydrated.sha` |
 
 ## Side Effects
 
-- **X1** One SCM API call (`Set`) per reconcile when publishing to SCM; none otherwise.
-- **X2** Status SSA (via B1); `CommitStatusSet` event (B8); CTP enqueues (B8).
+- **X1** One SCM API call (`Set`) per reconcile when publishing to SCM and not already published (B4, B10); none
+  otherwise.
+- **X2** Status SSA (via B1); `CommitStatusSet` event (B8, not when already published). No CTP enqueues.
 
 ## Examples
 
@@ -168,12 +174,13 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
 - **EX2** Gate controllers that set `publishTo: []` on child CommitStatuses observe `status.phase == spec.phase`
   once this controller has reconciled (see [[internal.controller--timedcommitstatus]] EX6).
 - **EX3** With the fake provider (`ScmProvider.spec.fake`), `Set` copies `spec.phase`/`spec.sha` into status.
+- **EX4** `commitStatusAlreadyPublished` (normative): generation 3, observedGeneration 3, spec/status sha `abc`,
+  spec/status phase `success`, Ready=True → true. Same with generation 4 → false. Spec sha `def` → false. Spec phase
+  `pending` → false. Ready condition status False → false; no conditions → false.
 
 ## Freedom
 
-- Log messages; helper names (`getCommitStatusProvider`, `triggerReconcileChangeTransferPolicy`).
-- Whether the four CTP lists are fetched sequentially or merged differently, as long as each matching CTP is
-  enqueued (duplicates are harmless).
+- Log messages; helper names (`getCommitStatusProvider`) other than `commitStatusAlreadyPublished`.
 - Exact wording of returned errors.
 
 ## Notes

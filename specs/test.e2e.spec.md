@@ -99,6 +99,11 @@ package e2e // test files only (package e2e); no exported or implementation iden
   `e2e-required` on development; the controller decides to merge but the PR stays open for at least 8s while the
   provider refuses; once a CommitStatus `e2e-required` succeeds on the PR head, the merge retries (slowDelay 5s)
   and both environments promote.
+  For Azure DevOps the test SCM server refuses the completion request synchronously while the required status
+  has not passed ([[test.scmserver#B-AZ5]]), so the provider's Merge returns an error and the controller
+  retries as for the other providers. (`Behavior.AzureAsyncCompletionFailures` models the alternative, an
+  accepted completion that fails later; the Azure provider's Merge then waits for the completion and returns
+  an error, so the controller retries the same way.)
 - **B10** Each scenario has a 12-minute node timeout; per-step polling uses a 5-minute promotion timeout.
 
 ## Freedom

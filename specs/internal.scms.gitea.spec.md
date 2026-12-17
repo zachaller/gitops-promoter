@@ -10,7 +10,10 @@ implements:
   - internal/scms/gitea/pullrequest.go
   - internal/scms/gitea/utils.go
 generated: []
-tests: []
+tests:
+  - internal/scms/gitea/commit_status_test.go
+  - internal/scms/gitea/gitea_suite_test.go
+test_cmd: go test ./internal/scms/gitea/
 depends_on:
   - api.v1alpha1
   - internal.scms
@@ -21,9 +24,9 @@ depends_on:
 ## Purpose
 
 Implements [[internal.scms]] for Gitea using the `code.gitea.io/sdk/gitea` SDK (v0.25), authenticating
-with a token or username/password from a Secret. The package has no unit tests; it is exercised by
-[[test.scmserver]] (contract and quirk tests against a fake Gitea API at `https://<domain>/api/v1`)
-and the e2e suite. [[internal.scms.forgejo]] is a near-identical copy for Forgejo.
+with a token or username/password from a Secret. Its own unit tests (package `gitea`, Ginkgo suite
+`TestGitea`/"Gitea Suite") cover `CommitStatus.Set`; the rest is exercised by [[test.scmserver]]
+(contract and quirk tests against a fake Gitea API at `https://<domain>/api/v1`) and the e2e suite. [[internal.scms.forgejo]] is a near-identical copy for Forgejo.
 
 ## API
 
@@ -85,7 +88,8 @@ func (pr *PullRequest) GetUrl(ctx context.Context, pullRequest promoterv1alpha1.
 func (pr *PullRequest) AddLabels(ctx context.Context, pullRequest promoterv1alpha1.PullRequest, labelNames []string) error
 func (pr *PullRequest) RemoveLabels(ctx context.Context, pullRequest promoterv1alpha1.PullRequest, labelNames []string) error
 
-// CommitStatus implements scms.CommitStatusProvider (value receiver Set).
+// CommitStatus implements scms.CommitStatusProvider (value receiver Set). Tests build
+// CommitStatus{giteaClient: c, k8sClient: k} directly — field names/types normative.
 type CommitStatus struct {
 	giteaClient *gitea.Client
 	k8sClient   k8sClient.Client
@@ -99,6 +103,14 @@ func (cs CommitStatus) Set(ctx context.Context, csObj *promoterv1alpha1.CommitSt
 
 // Internal helpers (names free):
 const labelPageSize = 50
+const (
+	// pullRequestPageSize is the page size FindOpen requests (B12).
+	pullRequestPageSize = 50
+	// maxPullRequestPages bounds FindOpen's walk (B12).
+	maxPullRequestPages = 200
+)
+// hasNextPullRequestPage — B19.
+func hasNextPullRequestPage(resp *gitea.Response, count int) bool
 func commitPhaseToGiteaStatusState(commitPhase promoterv1alpha1.CommitStatusPhase) (gitea.StatusState, error)
 func mapGiteaPullRequestToGetResult(existingPR *gitea.PullRequest) scms.GetPullRequestResult
 func checkOpenPR(ctx context.Context, pr PullRequest, repo *promoterv1alpha1.GitRepository, prID int64) (bool, error)
@@ -135,7 +147,7 @@ func (pr *PullRequest) listAllRepoLabels(owner, repo string) ([]*gitea.Label, er
   `state`, `target_url=Spec.Url`, `description=Spec.Description`, `context=Spec.Name`. Record
   `RecordSCMCall(ctx, repo, SCMAPICommitStatus, create, resp.StatusCode, d, nil)` when a response
   exists. Error → `failed to set commit status: %w`. Success → `Status.Id` = the returned status ID
-  formatted in **base 16** (`strconv.FormatInt(id, 16)`), `Status.Phase = Spec.Phase`,
+  formatted in **decimal** (`strconv.FormatInt(id, 10)`, e.g. id 31 → `"31"`), `Status.Phase = Spec.Phase`,
   `Status.Sha = Spec.Sha`; returns the same pointer.
 
 ### Pull requests
@@ -165,16 +177,24 @@ Get/labels: `failed to convert PR ID to int: %w`). Calls with a response are rec
   The SDK reports a refused merge (e.g. 409 head moved, 405) as `merged=false` with no error; then
   return error `gitea refused to merge pull request <index>: <resp.Status>`. Success →
   `MergeResult{}` (empty CommitSHA: the endpoint returns no body).
-- **B12** `FindOpen`: ONE call `GET /api/v1/repos/{owner}/{repo}/pulls?state=open` (SDK
-  `ListRepoPullRequests` with `State: open` and default paging); op `list`; error →
-  `failed to list pull requests: %w`. Return the first item whose `head.label` (SDK `Head.Name`)
-  equals `Spec.SourceBranch` AND `base.label` (`Base.Name`) equals `Spec.TargetBranch`:
-  `Found=true`, `ID=decimal(number)`, `CreationTime=*created_at`, `SCMLabels` = names of non-nil labels,
-  `LabelsReported=true`. None → zero result.
+- **B12** `FindOpen` pages through the open PRs, starting at page 1:
+  `GET /api/v1/repos/{owner}/{repo}/pulls?state=open&page=N&limit=50` (SDK `ListRepoPullRequests` with
+  `ListOptions{Page: N, PageSize: pullRequestPageSize}`, `State: open`); each call recorded with op
+  `list`; error → `failed to list pull requests (page <N>): %w`. On each page, return the first item
+  whose `head.label` (SDK `Head.Name`) equals `Spec.SourceBranch` AND `base.label` (`Base.Name`) equals
+  `Spec.TargetBranch`: `Found=true`, `ID=decimal(number)`, `CreationTime=*created_at`, `SCMLabels` =
+  names of non-nil labels, `LabelsReported=true`. No match on the page: if
+  `hasNextPullRequestPage(resp, len(page))` is false → zero result, nil error; else if
+  `N >= maxPullRequestPages` (200) → error
+  `no open pull request from "<source>" to "<target>" in the first 200 pages of open pull requests`
+  (`%q` quoting; hitting the bound is an error, not a miss, because a miss is read as closed outside
+  the controller); else request page N+1. A matching PR beyond the first page MUST be found.
 - **B13** `Get`: `GET .../pulls/{index}`; op `get`; 404 → zero result; other error →
   `failed to get pull request: %w`. Mapping: `merged==true` (`HasMerged`) → `PullRequestMerged`,
   `MergedTargetSHA = merge_commit_sha` (`MergedCommitID`, if set), `MergedAt = merged_at` (if set);
   else `state=="closed"` → `PullRequestClosed`; else `PullRequestOpen`. `Found=true`.
+  An open PR in an archived repository stays `PullRequestOpen` (Gitea still lets it be closed; see
+  [[internal.scms#B3]]); `Get` does not read the repository's archived flag.
 - **B14** `GetUrl`: `https://<pr.domain>/<owner>/<repo>/pulls/<Status.ID>`.
 - **B15** `AddLabels`: map names to label IDs creating missing ones (B17), then
   `POST /api/v1/repos/{owner}/{repo}/issues/{index}/labels` with `{"labels":[ids...]}`; op `add-labels`;
@@ -194,12 +214,21 @@ Get/labels: `failed to convert PR ID to int: %w`). Calls with a response are rec
   `resp.LastPage > 0 && page >= resp.LastPage`); otherwise request the next page. List errors →
   `failed to list repository labels: %w`. List calls are not recorded in metrics.
 
+- **B19** `hasNextPullRequestPage(resp, count)`: `count == 0` → false; else when `resp` is non-nil and
+  the SDK parsed any pagination from a `Link` header (`FirstPage`, `PrevPage`, `NextPage` or
+  `LastPage` > 0) → `resp.NextPage > 0` (stays right on a server serving smaller pages than 50);
+  otherwise (no `Link` header) → `count >= pullRequestPageSize`.
+
 ## Examples
 
 - **EX1** 55 labels requested on a repository with none → 55 creates; a later `AddLabels` of
   `label-54` (on page 2 of the list) reuses the existing ID (repository still has 55 labels).
 - **EX2** Merge after the source branch moved past `Spec.MergeSha` → server 409 → error containing
   `refused to merge pull request`; PR stays open.
+
+- **EX3** `Set` for a `success` CommitStatus on repo `owner/repo`, sha `abc123`, name `ci`, against a
+  server answering `POST /api/v1/repos/owner/repo/statuses/abc123` with 201
+  `{"id":31,"status":"success","context":"ci"}` → returned `Status.Id == "31"`.
 
 ## Freedom
 

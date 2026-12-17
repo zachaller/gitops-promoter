@@ -13,6 +13,7 @@ generated: []
 tests:
   - internal/scms/github/git_operations_test.go
   - internal/scms/github/github_suite_test.go
+  - internal/scms/github/pullrequest_findopen_test.go
   - internal/scms/github/pullrequest_labels_test.go
 test_cmd: go test ./internal/scms/github/
 depends_on:
@@ -175,6 +176,17 @@ func (pr *PullRequest) GetUrl(ctx context.Context, pullRequest v1alpha1.PullRequ
 func (pr *PullRequest) AddLabels(ctx context.Context, pullRequest v1alpha1.PullRequest, labels []string) error
 func (pr *PullRequest) RemoveLabels(ctx context.Context, pullRequest v1alpha1.PullRequest, labels []string) error
 
+// pullRequestStateOpen is the state GitHub reports for an open pull request.
+const pullRequestStateOpen = "open"
+
+// Internal FindOpen helpers (names free; see B19/B36):
+// listOpenMatching pages through PullRequests.List for opts and returns the first PR match accepts.
+func (pr *PullRequest) listOpenMatching(ctx context.Context, gitRepo *v1alpha1.GitRepository, opts *github.PullRequestListOptions, match func(*github.PullRequest) bool) (*github.PullRequest, bool, error)
+// isSameRepositoryHead — B36.
+func isSameRepositoryHead(candidate *github.PullRequest, source, fullName string) bool
+// toFindOpenResult builds the FindOpenResult of a matched PR (zero result for nil).
+func toFindOpenResult(candidate *github.PullRequest) scms.FindOpenResult
+
 // ensureRepositoryLabels lists ALL repository labels (every page) and creates each name in
 // labelNames that is missing (B26). Called directly by tests with a nil k8sClient.
 func (pr *PullRequest) ensureRepositoryLabels(ctx context.Context, gitRepo *v1alpha1.GitRepository, labelNames []string) error
@@ -302,19 +314,38 @@ HTTP call; the relative order of the parse and the GitRepository lookup is free 
   (`PullRequestOptions{MergeMethod: "merge", DontDefaultIfBlank: false, SHA: ...}`); op `merge`. Error
   returned unwrapped (so GitHub's message, e.g. `Required status check "x" is expected.` or a SHA
   mismatch, reaches the caller). Success → `MergeResult{CommitSHA: <response sha>}`.
-- **B19** `FindOpen`: `GET /repos/{owner}/{repo}/pulls?state=open&head=<owner>:<SourceBranch>&base=<TargetBranch>`
-  (`PullRequests.List` with `PullRequestListOptions{Base, Head: owner+":"+source, State: "open"}`),
-  first page only; op `list`; error → `failed to list pull requests: %w` (go-github's
-  rate-limit error, raised without sending once `X-RateLimit-Remaining` hit 0, therefore surfaces as
-  an error containing "rate limit"). If at least one PR: result from the FIRST element:
-  `Found=true`, `ID=strconv.Itoa(number)`, `CreationTime=created_at`, `SCMLabels` = names of its
-  labels skipping nil labels and empty names (non-nil slice), `LabelsReported=true`. None →
-  zero `FindOpenResult` and nil error.
+- **B19** `FindOpen` never trusts GitHub's `head` filter on its own (`owner:branch` names the head
+  by owner, so on a fork owned by its parent's owner GitHub resolves it to another repository of the
+  fork network; a head without owner is ignored and returns every PR on the base). It runs up to two
+  list walks, each verifying every candidate with `isSameRepositoryHead` (B36):
+  1. **Narrow**: `GET /repos/{owner}/{repo}/pulls?base=<TargetBranch>&head=<owner>:<SourceBranch>&state=open&per_page=100`
+     (`PullRequestListOptions{Base, Head: owner+":"+source, State: "open", ListOptions{PerPage: 100}}`).
+     If a candidate verifies, return it and make NO further call (exactly one list call in the
+     common case).
+  2. **Scan**: only when nothing verified: the same without `head`
+     (`?base=<TargetBranch>&state=open&per_page=100`), following pagination.
+  Each walk requests the first page without a `page` parameter, then `page=response.NextPage` until
+  `NextPage == 0` (go-github parses the `Link: rel="next"` header), stopping at the first verified
+  candidate. Every list call with a response is recorded with op `list`; a list error (in either walk)
+  → `failed to list pull requests: %w` (go-github's rate-limit error, raised without sending once
+  `X-RateLimit-Remaining` hit 0, therefore surfaces as an error containing "rate limit"). The result
+  for the matched PR: `Found=true`, `ID=strconv.Itoa(number)`, `CreationTime=created_at`,
+  `SCMLabels` = names of its labels skipping nil labels and empty names (non-nil slice),
+  `LabelsReported=true`. No verified candidate in either walk → zero `FindOpenResult` and nil error.
+  `FindOpen` MUST NOT fall back to `Get`.
+- **B36** `isSameRepositoryHead(candidate, source, fullName)` with `fullName = "<owner>/<name>"` from
+  `gitRepo.Spec.GitHub`: false unless `head.ref == source`; false when `head.repo` is null (deleted
+  fork); when both `head.repo.id` and `base.repo.id` are non-zero → `head.repo.id == base.repo.id`
+  (IDs survive renames/transfers; a same-named fork with a different ID does NOT match); otherwise
+  case-insensitive equality of `head.repo.full_name` and `fullName`.
 - **B20** `Get`: parse ID first (error → `failed to convert PR number to int: %w`), then GitRepository,
   then `GET /repos/{owner}/{repo}/pulls/{number}`; op `get`. A 404 response → zero result, nil error.
   Other error → `failed to get pull request: %w`. Nil PR → zero result. Otherwise `Found=true` and:
   `merged==true` → `State=PullRequestMerged`, `MergedTargetSHA=merge_commit_sha`, `MergedAt=merged_at`
-  (if present); else `state=="closed"` → `PullRequestClosed`; else `PullRequestOpen`.
+  (if present); else `state=="closed"` → `PullRequestClosed`; else (open) `base.repo.archived == true`
+  → `PullRequestClosed` (an archived repository is read-only: the PR can be neither merged nor closed,
+  so the controller finishes deletion without `Close`); else `PullRequestOpen` (also when the
+  `archived` field is absent). A merged PR in an archived repository is still `PullRequestMerged`.
 - **B21** `GetUrl`: GitRepository first, then parse ID (error →
   `failed to convert PR number to int when generating pull request url: %w`). Parse `client.BaseURL()`
   (error → `failed to parse GitHub base URL: %w`). Host `api.github.com` →
@@ -427,6 +458,19 @@ HTTP call; the relative order of the parse and the GitRepository lookup is free 
   user 200 → token minted for installation 3300; second call → no lookups.
 - **EX5** `Known-Org` then `known-org` → one org lookup total.
 
+- **EX6** `FindOpen` for source `environment/development-next` → target `environment/development` on
+  `acme/widgets` (no repository IDs in payloads):
+  | Narrow (head-filtered) answer | Scan pages | Result | Calls |
+  |---|---|---|---|
+  | #5 head `acme/widgets`, ref = source | – | `"5"`, found | 1 (`head=acme:<source>`, `base`, `state=open`) |
+  | #3 head `acme/widgets-parent` | p1: #7 `someone/widgets`; #8 `acme/widgets` ref `environment/staging-next`; #6 head repo null. p2: #9 `ACME/Widgets` | `"9"`, found | 1 narrow + 2 scan (each `base=<target>`, `state=open`) |
+  | empty | #7 `someone/widgets`, #8 `acme/widgets-fork` | not found | |
+  Base repo `acme/widgets-renamed` id 42: #7 `someone/widgets` id 99, #8 `acme/widgets-renamed` id 42 →
+  `"8"`. Base `acme/widgets` id 42 with only #7 `acme/widgets` id 99 → not found.
+- **EX7** `Get` of #7 (`GET /api/v3/repos/acme/widgets/pulls/7`): open + `base.repo.archived=true` →
+  Closed; open + archived false or absent → Open; merged (`merge_commit_sha` `abc123`) + archived →
+  Merged with `MergedTargetSHA="abc123"`. `Found=true` in all cases.
+
 ## Freedom
 
 - Log messages and verbosity (the original logs rate-limit info at Info).
@@ -434,10 +478,18 @@ HTTP call; the relative order of the parse and the GitRepository lookup is free 
   `GetClient`, `resetInstallationCachesForTest`, `githubAppPrivateKeySecretKey`, the three TTL/timeout
   vars and their `default*` consts, `PullRequest{client,k8sClient}`, `ensureRepositoryLabels`,
   `repositoryHasLabel` (signatures as in API).
+- Accepted limitation: page-number pagination is not a snapshot, so a scan over more than 100 open PRs
+  on the target branch may miss a PR that shifts pages mid-scan.
 - Whether `GetClient` builds the App transport/client before checking `InstallationID`.
 - Whether metrics are recorded for failed check-run calls (the original records only on success).
 
 ## Notes
+
+- `pullrequest_findopen_test.go` (package `github`) uses helpers defined in the held-out
+  `pullrequest_labels_test.go`: `newLabelListPullRequest(serverURL string) *PullRequest` (builds
+  `&PullRequest{client: github.NewClient(github.WithEnterpriseURLs(serverURL, serverURL))}`, so paths
+  are under `/api/v3/`) and `labelListGitRepo(name, providerName string) *v1alpha1.GitRepository`
+  (owner `acme`, name `widgets`, namespace `default`); it then sets `pr.k8sClient` to a fake client.
 
 - The App-JWT lookup client is never cached; only installation clients are.
 - `go-github` v93 is required (types `github.CreatePullRequest`, `CreateCheckRunOptions`,

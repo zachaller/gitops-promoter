@@ -17,7 +17,6 @@ depends_on:
   - internal.types.constants
   - internal.types.conditions
   - internal.controller--core
-  - internal.controller--changetransferpolicy
 ---
 
 ## Purpose
@@ -55,7 +54,6 @@ type ScheduledCommitStatusReconciler struct {
 	Scheme      *runtime.Scheme
 	Recorder    events.EventRecorder
 	SettingsMgr *settings.Manager
-	EnqueueCTP  CTPEnqueueFunc // may be nil
 }
 
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=scheduledcommitstatuses,verbs=get;list;watch
@@ -94,9 +92,17 @@ func evaluateWindows(now time.Time, allow, exclude []promoterv1alpha1.CronWindow
 
 // Internal helpers of the original (names free; processEnvironments and calculateRequeueDuration are
 // methods, and siblings declare same-named methods on their own receivers):
-func (r *ScheduledCommitStatusReconciler) processEnvironments(ctx context.Context, scs *promoterv1alpha1.ScheduledCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]string, []*promoterv1alpha1.CommitStatus, error)
+func (r *ScheduledCommitStatusReconciler) processEnvironments(ctx context.Context, scs *promoterv1alpha1.ScheduledCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]*promoterv1alpha1.CommitStatus, error)
 func (r *ScheduledCommitStatusReconciler) calculateRequeueDuration(ctx context.Context, scs *promoterv1alpha1.ScheduledCommitStatus) time.Duration
+
+// scheduledCommitStatusPromotionStrategyPredicate filters the PromotionStrategy watch (B20). Called by the tests
+// with no arguments; they exercise its Create/Delete/Generic/Update methods directly.
+func scheduledCommitStatusPromotionStrategyPredicate() predicate.Funcs
 ```
+
+Used from other units: `CommitStatusGatePromotionStrategyWatchHandler`, `emitCommitStatusPhaseChangedEvent`,
+`ensureControllerInstanceIDStable` ([[internal.controller--core]]), `utils.RegisterControllerOwnerUIDFieldIndex`
+([[internal.utils]]).
 
 ## Behavior
 
@@ -134,22 +140,31 @@ Reconcile
   `ps.Spec.RepositoryReference.Name`, `Branch`, `Sha` = proposed hydrated SHA, `Key` = `spec.key`, `Description` =
   `result.Message`, `Phase` = `result.Phase`, `PublishTo` = `spec.publishTo` unchanged (explicit empty list stays empty),
   `FieldOwner` = `constants.ScheduledCommitStatusControllerFieldOwner`. Error → wrapped. After success call
-  `emitCommitStatusPhaseChangedEvent(r.Recorder, scs, spec.key, branch, previousPhase, newPhase)`.
-  A **transition** is previous phase (`""` if none) ≠ `success` and new phase = `success`.
+  `emitCommitStatusPhaseChangedEvent(r.Recorder, scs, spec.key, branch, previousPhase, newPhase)`, where
+  `previousPhase` is the phase remembered in B5 for the branch (`""` if none).
 - **B10** After the loop: `utils.CleanupOrphanedCommitStatuses(ctx, r.Client, r.Recorder, &scs, upserted)` (removes children
-  of environments removed from the spec); `utils.InheritNotReadyConditionFromObjects(&scs, conditions.CommitStatusesNotReady, upserted...)`;
-  `utils.EnqueueChangeTransferPolicies(ctx, r.EnqueueCTP, &ps, transitioned, "scheduled window transition")`.
+  of environments removed from the spec); `utils.InheritNotReadyConditionFromObjects(&scs, conditions.CommitStatusesNotReady, upserted...)`.
+  The gate does not enqueue ChangeTransferPolicies itself (the CTP controller watches CommitStatuses).
 - **B11** Requeue: the earliest `Transition` among all `status.environments[].active` and `.next`. If there is one:
   `d = time.Until(earliest)`; return `RequeueAfter: 1s` if `d <= 0`, else `d + 1s`. If none:
   `settings.GetRequeueDuration[promoterv1alpha1.ScheduledCommitStatusConfiguration]`, or `time.Hour` if that errors.
 
 Setup
 
-- **B12** Rate limiter and max concurrency from `settings.GetRateLimiterDirect[promoterv1alpha1.ScheduledCommitStatusConfiguration, ctrl.Request]`
+- **B12** First `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+  (`CleanupOrphanedCommitStatuses` lists children by controller owner; error → `ScheduledCommitStatus controller: <cause>`).
+  Then rate limiter and max concurrency from `settings.GetRateLimiterDirect[promoterv1alpha1.ScheduledCommitStatusConfiguration, ctrl.Request]`
   / `settings.GetMaxConcurrentReconcilesDirect[...]` (errors wrapped);
   `For(&ScheduledCommitStatus{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))`;
-  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.ScheduledCommitStatusList](r.Client))`;
+  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.ScheduledCommitStatusList](r.Client), builder.WithPredicates(scheduledCommitStatusPromotionStrategyPredicate()))`;
   `Named("scheduledcommitstatus")`; `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`.
+- **B20** `scheduledCommitStatusPromotionStrategyPredicate()` returns a `predicate.Funcs` whose Create, Delete and
+  Generic return `true` (unset funcs) and whose Update returns `true` iff any of: either object is not a
+  `*PromotionStrategy`; `metadata.generation` differs; `len(status.environments)` differs; some new
+  `status.environments[]` entry has a `Branch` not present in the old list; or, for some branch,
+  `Proposed.Hydrated` differs (`equality.Semantic.DeepEqual` on the whole `CommitShaState`). Otherwise it returns
+  `false` — in particular changes only to `Active.Hydrated`, `Active.Dry`/`Proposed.Dry`, `PullRequest`, history or
+  `status.conditions` are dropped.
 
 Window evaluation (pure)
 
@@ -196,7 +211,6 @@ Window evaluation (pure)
 | Id | Literal | Value |
 |---|---|---|
 | **L1** | field owner | `constants.ScheduledCommitStatusControllerFieldOwner` |
-| **L2** | enqueue log reason | `scheduled window transition` |
 | **L3** | messages | `Promotion blocked by exclusion window (cron: %s)`; `Promotion allowed (no active exclusion)`; `Promotion allowed (inside window: cron %s)`; `Promotion blocked (outside all allow windows)` |
 | **L4** | error substrings asserted | `invalid allow cron`, `invalid exclude cron` |
 | **L5** | branch mismatch error | `branches not found in PromotionStrategy %q: %s` |
@@ -206,7 +220,8 @@ Window evaluation (pure)
 ## Side Effects
 
 - **X1** SSA of one CommitStatus per evaluated environment; deletes orphaned children; `CommitStatusPhaseChanged`,
-  `OrphanedCommitStatusDeleted` and Ready-transition events; CTP enqueues on transitions to success.
+  `OrphanedCommitStatusDeleted` and Ready-transition events.
+- **X2** Registers the CommitStatus controller-owner-UID field index on the manager's field indexer (B12).
 
 ## Examples
 
@@ -236,6 +251,11 @@ All times UTC, default timezone `UTC` unless stated. 2026-07-06 is a Monday.
   allow and exclude both `* * * * *` 24h → `pending`, `active.exclude: "* * * * *"`; spec environments reduced from
   three to one → the other two CommitStatuses are deleted; branch `environment/nonexistent` → `Ready=False` whose
   message contains `environment/nonexistent`; missing PromotionStrategy → `Ready=False`.
+- **EX17** Predicate (B20), base PS generation 1 with one env `environment/development` (active dry/hydrated
+  `dry-a`/`hyd-a`, proposed `dry-p`/`hyd-p`): Create/Delete/Generic → true; unchanged update → false;
+  generation+1 → true; an env `environment/staging` appended → true; proposed hydrated SHA changed → true;
+  active hydrated SHA changed → false; active dry SHA changed → false; `PullRequest = {ID: "7"}` → false;
+  `status.conditions` set → false.
 
 ## Freedom
 

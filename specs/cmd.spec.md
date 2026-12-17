@@ -183,20 +183,22 @@ kubebuilder scaffold markers `//+kubebuilder:scaffold:imports` (end of imports) 
   | b | `ChangeTransferPolicyHistoryReconciler` (`ctphReconciler`) | — |
   | c | `ChangeTransferPolicyReconciler` (`ctpReconciler`) | `EnqueuePR: prReconciler.GetEnqueueFunc()`, `EnqueueCTPH: ctphReconciler.GetEnqueueFunc()` |
   | d | `RestoreActiveCommitReconciler` | — |
-  | e | `CommitStatusReconciler` | `EnqueueCTP: ctpReconciler.GetEnqueueFunc()` |
-  | f | `PromotionStrategyReconciler` | `RESTMapper: localManager.GetRESTMapper()`, `EnqueueCTP` |
+  | e | `CommitStatusReconciler` | — |
+  | f | `PromotionStrategyReconciler` | `RESTMapper: localManager.GetRESTMapper()`, `EnqueueCTP: ctpReconciler.GetEnqueueFunc()` |
   | g | `ScmProviderReconciler` | — |
   | h | `GitRepositoryReconciler` | — |
   | i | `ArgoCDCommitStatusReconciler` | fields are only `Manager: mcMgr`, `SettingsMgr`, `KubeConfigProvider: provider`, `Recorder`; set up with `SetupWithManager(runCtx, mcMgr)` |
   | j | `ControllerConfigurationReconciler` | no SettingsMgr; `ControllerNamespace`, `StartupInstanceID: instanceID`, `Shutdown: shutdown` |
   | k | `ClusterScmProviderReconciler` — **only when** `clusterScmProviderEnabled` | — |
-  | l | `TimedCommitStatusReconciler` | `EnqueueCTP` |
-  | m | `GitCommitStatusReconciler` | `EnqueueCTP` |
-  | n | `WebRequestCommitStatusReconciler` | `EnqueueCTP` |
+  | l | `TimedCommitStatusReconciler` | — |
+  | m | `GitCommitStatusReconciler` | — |
+  | n | `WebRequestCommitStatusReconciler` | — |
   | o | `DependentsSuccessfulCommitStatusReconciler` | — |
-  | p | `ScheduledCommitStatusReconciler` | `EnqueueCTP` |
+  | p | `ScheduledCommitStatusReconciler` | — |
 
-  CTPH is set up before CTP so the CTP controller can enqueue history rebuilds.
+  CTPH is set up before CTP so the CTP controller can enqueue history rebuilds. Only the
+  PromotionStrategy reconciler and the webhook receiver (B18) get the CTP enqueue function; the
+  CommitStatus and gate reconcilers have no `EnqueueCTP` field (CTPs watch CommitStatuses themselves).
   5. `AddHealthzCheck("healthz", healthz.Ping)` and `AddReadyzCheck("readyz", healthz.Ping)`.
 - **B18** Run: `whr = webhookreceiver.NewWebhookReceiver(localManager, webhookreceiver.EnqueueFunc(ctpReconciler.GetEnqueueFunc()))`;
   errgroup `g, ctx := errgroup.WithContext(runCtx)`; `provider.SetupWithManager(ctx, mcMgr)` (error → panic); run

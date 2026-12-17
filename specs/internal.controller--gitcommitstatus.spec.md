@@ -18,7 +18,6 @@ depends_on:
   - internal.types.constants
   - internal.types.conditions
   - internal.controller--core
-  - internal.controller--changetransferpolicy
 ---
 
 ## Purpose
@@ -50,15 +49,13 @@ The reconciler is wired by `cmd/main.go` and by the shared envtest suite owned b
 package controller
 
 // GitCommitStatusReconciler reconciles a GitCommitStatus object.
-// Callers set Client, Scheme, Recorder, SettingsMgr, EnqueueCTP; the zero value of the rest MUST be usable.
+// Callers set Client, Scheme, Recorder, SettingsMgr; the zero value of the rest MUST be usable
+// (the tests build one directly with exactly those four fields and call Reconcile).
 type GitCommitStatusReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Recorder    events.EventRecorder
 	SettingsMgr *settings.Manager
-
-	// EnqueueCTP is a function to enqueue CTP reconcile requests without modifying the CTP object.
-	EnqueueCTP CTPEnqueueFunc
 
 	// expressionCache caches compiled programs keyed by expression text (see S1).
 	expressionCache sync.Map
@@ -88,12 +85,16 @@ func (r *GitCommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ct
 
 // Internal helper of the original (name free; listed because sibling reconcilers declare a method
 // with the same name on their own receiver types):
-func (r *GitCommitStatusReconciler) processEnvironments(ctx context.Context, gcs *promoterv1alpha1.GitCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]string, []*promoterv1alpha1.CommitStatus, error) // B5–B10
+func (r *GitCommitStatusReconciler) processEnvironments(ctx context.Context, gcs *promoterv1alpha1.GitCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]*promoterv1alpha1.CommitStatus, error) // B5–B10
+
+// gitCommitStatusPromotionStrategyPredicate filters the PromotionStrategy watch (B15). Called by the tests
+// with no arguments; they exercise its Create/Delete/Generic/Update methods directly.
+func gitCommitStatusPromotionStrategyPredicate() predicate.Funcs
 ```
 
-Used from other units: `CTPEnqueueFunc` ([[internal.controller--changetransferpolicy]]),
-`CommitStatusGatePromotionStrategyWatchHandler`, `emitCommitStatusPhaseChangedEvent`,
-`ensureControllerInstanceIDStable` ([[internal.controller--core]]), `git.ParseTrailersFromMessage` ([[internal.git]]).
+Used from other units: `CommitStatusGatePromotionStrategyWatchHandler`, `emitCommitStatusPhaseChangedEvent`,
+`ensureControllerInstanceIDStable` ([[internal.controller--core]]), `git.ParseTrailersFromMessage` ([[internal.git]]),
+`utils.RegisterControllerOwnerUIDFieldIndex` ([[internal.utils]]).
 
 ## Behavior
 
@@ -142,8 +143,8 @@ Per-environment evaluation
   `Description` = `spec.description` verbatim (empty stays empty), `Phase`, `PublishTo` = `spec.publishTo`
   unchanged (an explicit empty list stays an explicit empty list), `FieldOwner` =
   `constants.GitCommitStatusControllerFieldOwner`. Upsert error → wrapped error.
-- **B10** Transition: previous phase for the branch (`""` if none) is not `success` and new phase is `success`
-  → record the branch. After each successful upsert call
+- **B10** Previous phase for the branch = the phase in the snapshotted status (`""` if none). After each
+  successful upsert (never before it, so the event describes persisted state) call
   `emitCommitStatusPhaseChangedEvent(r.Recorder, gcs, gcs.Spec.Key, branch, previousPhase, newPhase)`
   (event reason `CommitStatusPhaseChanged`, message `Commit status "<key>" for environment branch <branch> changed from <prev|<none>> to <new>`;
   nothing when unchanged).
@@ -154,20 +155,33 @@ After the loop
   child CommitStatuses for environments that are no longer applicable (e.g. the key moved from the PS-global
   `proposedCommitStatuses` to one environment's list). Error → wrapped error.
 - **B12** `utils.InheritNotReadyConditionFromObjects(&gcs, conditions.CommitStatusesNotReady, upserted...)`.
-- **B13** `utils.EnqueueChangeTransferPolicies(ctx, r.EnqueueCTP, &ps, transitioned, "validation transition")`,
-  then return `ctrl.Result{}` (no periodic requeue: the gate is re-evaluated on GCS spec changes and on
-  every PromotionStrategy change).
+- **B13** Read `settings.GetRequeueDuration[promoterv1alpha1.GitCommitStatusConfiguration](ctx, r.SettingsMgr)`;
+  error → return error `failed to get requeue duration for GitCommitStatus "<name>": <cause>`. Return
+  `ctrl.Result{RequeueAfter: <that duration>}` (exactly the configured value; a test calls `Reconcile` directly and
+  compares `RequeueAfter` with `settings.GetRequeueDuration` for `GitCommitStatusConfiguration`). The controller does
+  not watch its CommitStatuses, so this periodic requeue is what restores a child that was deleted or edited out of
+  band. The gate does not enqueue ChangeTransferPolicies itself (the CTP controller watches CommitStatuses).
 
 Setup
 
-- **B14** `SetupWithManager`: read rate limiter and max concurrency with
+- **B14** `SetupWithManager`: first call
+  `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+  (needed by `CleanupOrphanedCommitStatuses`, which lists children by controller owner; error → return
+  `GitCommitStatus controller: <cause>`); then read rate limiter and max concurrency with
   `settings.GetRateLimiterDirect[promoterv1alpha1.GitCommitStatusConfiguration, ctrl.Request]` and
   `settings.GetMaxConcurrentReconcilesDirect[promoterv1alpha1.GitCommitStatusConfiguration]` (errors wrapped);
   `For(&GitCommitStatus{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))`;
-  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.GitCommitStatusList](r.Client))`;
+  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.GitCommitStatusList](r.Client), builder.WithPredicates(gitCommitStatusPromotionStrategyPredicate()))`;
   `Named("gitcommitstatus")`; `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`.
   Child CommitStatuses are not watched. Spec edits (expression, description) MUST trigger re-evaluation;
   status-only writes MUST NOT.
+- **B15** `gitCommitStatusPromotionStrategyPredicate()` returns a `predicate.Funcs` whose Create, Delete and
+  Generic return `true` (unset funcs) and whose Update returns `true` iff any of:
+  either object is not a `*PromotionStrategy`; `metadata.generation` differs; `len(status.environments)` differs;
+  some new `status.environments[]` entry has a `Branch` not present in the old list; or, for some branch,
+  `Active.Hydrated` or `Proposed.Hydrated` differ (`equality.Semantic.DeepEqual` on the whole `CommitShaState`).
+  Otherwise (e.g. only `Active.Dry`/`Proposed.Dry`, `PullRequest`, history or `status.conditions` changed, or nothing
+  changed) it returns `false`.
 
 ## Literals
 
@@ -177,7 +191,6 @@ Setup
 | **L2** | field owner | `constants.GitCommitStatusControllerFieldOwner` |
 | **L3** | target values | `active` (default), `proposed` (`constants.CommitRefActive`, `constants.CommitRefProposed`) |
 | **L4** | error substring for compile/run failures | `failed to evaluate expression` |
-| **L5** | enqueue log reason | `validation transition` |
 | **L6** | controller name | `gitcommitstatus` |
 
 ## State and Concurrency
@@ -190,8 +203,7 @@ Setup
 - **X1** Server-side-applies one CommitStatus per applicable environment; deletes orphaned children
   (`OrphanedCommitStatusDeleted` events via the helper).
 - **X2** `CommitStatusPhaseChanged` events (B10); Ready-transition events (B1).
-- **X3** Enqueues CTP `utils.KubeSafeUniqueName(utils.GetChangeTransferPolicyName(ps.Name, branch))` for each
-  branch that transitioned to success.
+- **X4** Registers the CommitStatus controller-owner-UID field index on the manager's field indexer (B14).
 
 ## Examples
 
@@ -210,6 +222,15 @@ Setup
   `proposedCommitStatuses`) → each GCS has exactly one status entry for its env; CommitStatus `spec.sha` equals that
   env's proposed hydrated SHA. Changing prod's expression from failing to passing flips the prod entry and its
   CommitStatus to `success`.
+- **EX7** Predicate (B15), base PS generation 1 with one env `environment/development` (active dry/hydrated
+  `dry-a`/`hyd-a`, proposed `dry-p`/`hyd-p`): Create/Delete/Generic → true; unchanged update → false;
+  generation+1 → true; an env `environment/staging` appended → true; active hydrated SHA changed → true;
+  proposed hydrated SHA changed → true; active dry SHA changed → false; `PullRequest = {ID: "7"}` → false;
+  `status.conditions` set → false.
+- **EX8** After the `gcs-simple` GCS has 3 status entries, a reconciler built directly as
+  `&GitCommitStatusReconciler{Client, Scheme, Recorder: events.NewFakeRecorder(100), SettingsMgr}` and called with
+  `Reconcile(ctx, {Name: <gcs>, Namespace: "default"})` (retried until it returns no error) returns
+  `RequeueAfter` equal to `settings.GetRequeueDuration[GitCommitStatusConfiguration]` (> 0).
 
 ## Freedom
 

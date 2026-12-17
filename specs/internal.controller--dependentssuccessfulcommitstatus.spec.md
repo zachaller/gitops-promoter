@@ -56,6 +56,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	promoterv1alpha1 "github.com/argoproj-labs/gitops-promoter/api/v1alpha1"
 	"github.com/argoproj-labs/gitops-promoter/internal/settings"
@@ -89,7 +90,7 @@ type DependentsSuccessfulCommitStatusReconciler struct {
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=dependentssuccessfulcommitstatuses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=dependentssuccessfulcommitstatuses/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=dependentssuccessfulcommitstatuses/finalizers,verbs=update
-// +kubebuilder:rbac:groups=promoter.argoproj.io,resources=commitstatuses,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=promoter.argoproj.io,resources=commitstatuses,verbs=get;list;watch;patch;create;delete
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=promotionstrategies,verbs=get;list;watch
 
 // Reconcile: B1–B6.
@@ -97,6 +98,10 @@ func (r *DependentsSuccessfulCommitStatusReconciler) Reconcile(ctx context.Conte
 
 // SetupWithManager: B21.
 func (r *DependentsSuccessfulCommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager) error
+
+// dependentsSuccessfulCommitStatusPromotionStrategyPredicate filters the PromotionStrategy watch (B23).
+// Called directly by the unit's tests.
+func dependentsSuccessfulCommitStatusPromotionStrategyPredicate() predicate.Funcs
 
 // resolveDependentEnvironments derives the effective graph from the PromotionStrategy (B7).
 func resolveDependentEnvironments(ps *promoterv1alpha1.PromotionStrategy) ([]promoterv1alpha1.DependentEnvironment, error)
@@ -171,8 +176,10 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   status directly.
 - **B2** Get the DSCS; NotFound → `ctrl.Result{}`, nil. Other error →
   `failed to get DependentsSuccessfulCommitStatus %q: %w` (req.Name).
-- **B3** `previousReady = utils.RemoveReadyCondition(&dcs)` right after the Get. (This controller does
-  not call `ensureControllerInstanceIDStable`.)
+- **B3** `previousReady = utils.RemoveReadyCondition(&dcs)` right after the Get, then
+  `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)` ([[internal.controller--core]]); its error is
+  returned unwrapped, **before** the PromotionStrategy is read (so a DSCS whose PromotionStrategy does not
+  exist still reports the instance-ID drift error as `Ready=False`; tested by `instanceid_drift_test.go`).
 - **B4** Get the PromotionStrategy `{dcs.Namespace, dcs.Spec.PromotionStrategyRef.Name}`. NotFound →
   error `referenced PromotionStrategy %q not found: %w` (so `Ready=False`; tested). Other errors →
   `failed to get PromotionStrategy %q: %w`. (Only the NotFound case has the special wording.)
@@ -317,14 +324,26 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   the `failed to update DAG commit statuses: ` prefix. The legacy object is not owned by the DSCS (tested: it disappears once the DSCS is Ready).
 - **B20** Finally `utils.InheritNotReadyConditionFromObjects(dcs, promoterConditions.CommitStatusesNotReady,
   validCommitStatuses...)`.
-- **B21** `SetupWithManager`: rate limiter
+- **B21** `SetupWithManager`: first register the controller-owner index on CommitStatuses with
+  `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+  (required by `utils.CleanupOrphanedCommitStatuses` in B19, which lists by `utils.ControllerOwnerUIDField`;
+  idempotent per cache; error wrapped `DependentsSuccessfulCommitStatus controller: %w`); then rate limiter
   `settings.GetRateLimiterDirect[promoterv1alpha1.DependentsSuccessfulCommitStatusConfiguration, ctrl.Request]`
   and `settings.GetMaxConcurrentReconcilesDirect[...DependentsSuccessfulCommitStatusConfiguration]`
   (errors wrapped and returned); `For(&DependentsSuccessfulCommitStatus{},
   builder.WithPredicates(predicate.GenerationChangedPredicate{}))`,
-  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.DependentsSuccessfulCommitStatusList](r.Client))`,
+  `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.DependentsSuccessfulCommitStatusList](r.Client),
+  builder.WithPredicates(dependentsSuccessfulCommitStatusPromotionStrategyPredicate()))`,
   `WithOptions(controller.Options{MaxConcurrentReconciles, RateLimiter})`,
   `Named("dependentssuccessfulcommitstatus")`.
+- **B23** `dependentsSuccessfulCommitStatusPromotionStrategyPredicate()` returns a `predicate.Funcs` whose
+  Create, Delete and Generic pass (return true; the zero `predicate.Funcs` behaviour) and whose Update returns
+  true iff any of: either object is not a `*PromotionStrategy`; `Generation` differs (spec change);
+  `len(status.environments)` differs; some new environment's `Branch` has no old environment with the same
+  branch; or for a branch present in both, `Active` or `Proposed` (`CommitBranchState`, compared with
+  `equality.Semantic.DeepEqual`) differ. Otherwise false: changes only to `status.environments[].pullRequest`,
+  `lastHealthyDryShas`, `status.conditions` or other status fields do not enqueue gates. (Upstream dry SHAs,
+  commit times, active commit status phases and the hydrator note all live under `Active`/`Proposed`.)
 
 ## Errors
 
@@ -373,6 +392,11 @@ Let `old < newer` be times; `S(branch, activeDry, proposedDry, healthy, t)` an E
   `...?env=<stg>&env=<QueryEscape(dev)>` for the second.
 - **EX3** A root environment with a proposed change gets phase `success` and a
   `CommitStatusPhaseChanged` event whose message contains `to success`.
+- **EX4** Predicate (B23), base PS generation 1 with one environment `environment/development`
+  (active dry `dry-a`/hydrated `hyd-a`, proposed dry `dry-p`/hydrated `hyd-p`): create/delete/generic → true;
+  identical update → false; generation+1 → true; an environment appended → true; active hydrated SHA,
+  proposed hydrated SHA, or active dry SHA changed → true; `pullRequest` set on the environment → false;
+  `status.conditions` changed → false.
 
 ## Freedom
 

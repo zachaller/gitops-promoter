@@ -86,7 +86,7 @@ type Manager struct {
 func NewManager(client client.Client, apiReader client.Reader, config ManagerConfig) *Manager
 
 func (m *Manager) GetControllerNamespace() string
-func (m *Manager) GetInstanceID(ctx context.Context) (*string, error)                         // cached; spec.instanceID
+func (m *Manager) GetInstanceID(ctx context.Context) (*string, error)                         // cached; copy of spec.instanceID (B2, S2)
 func (m *Manager) EnsureInstanceIDStable(ctx context.Context) error                           // B9
 func (m *Manager) GetArgoCDCommitStatusControllersWatchLocalApplicationsDirect(ctx context.Context) (bool, error)
 func (m *Manager) GetPullRequestControllersTemplate(ctx context.Context) (promoterv1alpha1.PullRequestTemplate, error)
@@ -124,11 +124,13 @@ func DriftMessage(cached, live *string) string
 
 - **B1** All reads `Get` the `ControllerConfiguration` with key `{Name: ControllerConfigurationName,
   Namespace: m.config.ControllerNamespace}`; cached reads via `m.client`, direct reads via
-  `m.apiReader`. A Get failure is wrapped (`failed to get global promotion configuration: %w`), and
+  `m.apiReader`. Cached reads pass `client.UnsafeDisableDeepCopy` as a Get option, so the object they
+  fill is shared with the informer cache (see S2). A Get failure is wrapped (`failed to get global promotion configuration: %w`), and
   accessors wrap again (`failed to get controller configuration: %w`), keeping the cause (so
   `k8serrors.IsNotFound` still works on the result).
 - **B2** Accessors return these spec fields:
-  `GetInstanceID` → `Spec.InstanceID` (cached, not further wrapped);
+  `GetInstanceID` → a new pointer to a copy of `*Spec.InstanceID`, or nil when it is nil (cached,
+  errors not further wrapped);
   `GetArgoCDCommitStatusControllersWatchLocalApplicationsDirect` → `Spec.ArgoCDCommitStatus.WatchLocalApplications` (direct);
   `GetPullRequestControllersTemplate` → `Spec.PullRequest.Template` (cached);
   `GetClusterScmProviderModeDirect` → `Spec.ClusterScmProvider.Mode` (direct);
@@ -143,7 +145,8 @@ func DriftMessage(cached, live *string) string
   `WebRequestCommitStatusConfiguration`→`Spec.WebRequestCommitStatus`,
   `DependentsSuccessfulCommitStatusConfiguration`→`Spec.DependentsSuccessfulCommitStatus`,
   `ScheduledCommitStatusConfiguration`→`Spec.ScheduledCommitStatus`, `RestoreActiveCommitConfiguration`→`Spec.RestoreActiveCommit`;
-  each `.WorkQueue`.
+  each `.WorkQueue`, returned as a deep copy (`DeepCopyInto` a fresh `WorkQueue`) so the result shares
+  no slices or pointers with the cached object.
 - **B4** `GetRequeueDuration` returns `WorkQueue.RequeueDuration.Duration` (cached read);
   `GetMaxConcurrentReconcilesDirect` returns `WorkQueue.MaxConcurrentReconciles` (direct read).
 - **B5** `GetScopeDirect` returns `Spec.Scope` (direct). When the Get fails with NotFound, the error MUST
@@ -194,6 +197,10 @@ func DriftMessage(cached, live *string) string
 
 - **S1** The bootstrapped instance id and flag are package globals guarded by a `sync.RWMutex`; tests
   swap them while reconciler goroutines read concurrently.
+- **S2** The ControllerConfiguration obtained by cached reads is the informer's own object and MUST be
+  treated as read-only: no accessor mutates it or returns anything that aliases it (scalars, value
+  copies, `GetInstanceID`'s copied pointer, the deep-copied WorkQueue; `PullRequestTemplate` is
+  returned by value). Direct (`apiReader`) reads and `BootstrapControllerInstanceID` are unaffected.
 
 ## Freedom
 

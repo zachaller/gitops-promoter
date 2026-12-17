@@ -17,7 +17,6 @@ depends_on:
   - internal.types.constants
   - internal.types.conditions
   - internal.controller--core
-  - internal.controller--changetransferpolicy
 ---
 
 ## Purpose
@@ -48,13 +47,12 @@ The reconciler is wired into the manager by `cmd/main.go` and by the shared envt
 package controller
 
 // TimedCommitStatusReconciler reconciles a TimedCommitStatus object.
-// All five fields are set by callers (cmd/main.go, suite_test.go, test_manager_test.go).
+// All four fields are set by callers (cmd/main.go, suite_test.go, test_manager_test.go).
 type TimedCommitStatusReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Recorder    events.EventRecorder
 	SettingsMgr *settings.Manager
-	EnqueueCTP  CTPEnqueueFunc // may be nil; see B12
 }
 
 // +kubebuilder:rbac:groups=promoter.argoproj.io,resources=timedcommitstatuses,verbs=get;list;watch
@@ -71,13 +69,17 @@ func (r *TimedCommitStatusReconciler) SetupWithManager(ctx context.Context, mgr 
 
 // Internal helpers of the original (names free; listed because sibling reconcilers declare methods
 // with the same names on their own receiver types, which do not conflict):
-func (r *TimedCommitStatusReconciler) processEnvironments(ctx context.Context, tcs *promoterv1alpha1.TimedCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]string, []*promoterv1alpha1.CommitStatus, error) // B5–B11
+func (r *TimedCommitStatusReconciler) processEnvironments(ctx context.Context, tcs *promoterv1alpha1.TimedCommitStatus, ps *promoterv1alpha1.PromotionStrategy) ([]*promoterv1alpha1.CommitStatus, error) // B5–B11
 func (r *TimedCommitStatusReconciler) calculateRequeueDuration(ctx context.Context, tcs *promoterv1alpha1.TimedCommitStatus) time.Duration // B14
+
+// timedCommitStatusPromotionStrategyPredicate filters the PromotionStrategy watch (B16). Called by the tests
+// with no arguments; they exercise its Create/Delete/Generic/Update methods directly.
+func timedCommitStatusPromotionStrategyPredicate() predicate.Funcs
 ```
 
-Types used from other units (not defined here): `CTPEnqueueFunc` (`func(namespace, name string)`,
-[[internal.controller--changetransferpolicy]]), `CommitStatusGatePromotionStrategyWatchHandler`,
-`emitCommitStatusPhaseChangedEvent`, `ensureControllerInstanceIDStable` ([[internal.controller--core]]).
+Used from other units (not defined here): `CommitStatusGatePromotionStrategyWatchHandler`,
+`emitCommitStatusPhaseChangedEvent`, `ensureControllerInstanceIDStable` ([[internal.controller--core]]),
+`utils.RegisterControllerOwnerUIDFieldIndex` ([[internal.utils]]).
 
 ## Behavior
 
@@ -100,7 +102,7 @@ Reconcile skeleton
 
 Per-environment evaluation (in `spec.environments` order)
 
-- **B5** Remember the previous `status.environments` (to detect transitions), then reset
+- **B5** Remember the previous `status.environments` (for the phase-change events of B11), then reset
   `status.environments` to an empty list and rebuild it from scratch in `spec.environments` order.
 - **B6** For each `spec.environments[i]`, find the PromotionStrategy status environment with the same
   `Branch`. Skip the environment (no status entry, no CommitStatus) when: no such PS environment
@@ -123,8 +125,8 @@ Per-environment evaluation (in `spec.environments` order)
   MUST stay an explicit empty list on the CommitStatus), `FieldOwner` =
   `constants.TimedCommitStatusControllerFieldOwner`. On error return an error wrapping it
   (`failed to upsert CommitStatus for environment "<branch>"`).
-- **B10** A **transition** for an environment is: previous status phase for that branch was exactly
-  `pending` and the new phase is `success`. Collect transitioned branches.
+- **B10** The **previous phase** of an environment is the `Phase` of the remembered status entry with the same
+  branch, `""` when there is none.
 - **B11** After a successful upsert, call
   `emitCommitStatusPhaseChangedEvent(r.Recorder, tcs, tcs.Spec.Key, branch, previousPhase, newPhase)`
   (the raw `tcs.Spec.Key`, which may be empty — intentionally NOT the defaulted `CommitStatusKey()` used in B9;
@@ -141,26 +143,36 @@ After the loop
   from the spec (or skipped by B6) are thereby deleted. Error → return wrapped error.
 - **B13** `utils.InheritNotReadyConditionFromObjects(&tcs, conditions.CommitStatusesNotReady, upserted...)`
   so the TCS Ready condition reflects child readiness.
-- **B14** Enqueue ChangeTransferPolicies for transitioned branches:
-  `utils.EnqueueChangeTransferPolicies(ctx, r.EnqueueCTP, &ps, transitioned, "time gate transition")`
-  (nil `EnqueueCTP` is tolerated by that helper). Then return `ctrl.Result{RequeueAfter: d}` where
+- **B14** Return `ctrl.Result{RequeueAfter: d}` where
   `d` = `time.Minute` if any status environment is `pending` with `AtMostDurationRemaining > 0`;
   otherwise `settings.GetRequeueDuration[promoterv1alpha1.TimedCommitStatusConfiguration](ctx, r.SettingsMgr)`,
-  falling back to `time.Hour` if that lookup errors.
+  falling back to `time.Hour` if that lookup errors. The gate does not enqueue ChangeTransferPolicies itself
+  (the CTP controller watches CommitStatuses).
 
 Setup
 
 - **B15** `SetupWithManager`:
+  - first calls `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mgr.GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+    (`CleanupOrphanedCommitStatuses` lists children by controller owner); error → return
+    `TimedCommitStatus controller: <cause>`;
   - reads the rate limiter with `settings.GetRateLimiterDirect[promoterv1alpha1.TimedCommitStatusConfiguration, ctrl.Request]`
     and max concurrency with `settings.GetMaxConcurrentReconcilesDirect[promoterv1alpha1.TimedCommitStatusConfiguration]`
     (the *Direct* variants: the cache is not started yet); errors are wrapped and returned;
   - `For(&TimedCommitStatus{}, builder.WithPredicates(predicate.GenerationChangedPredicate{}))` — status-only
     updates MUST NOT trigger reconciles (the status is rewritten every reconcile), but spec edits (e.g.
     a changed duration or removed environment) MUST;
-  - `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.TimedCommitStatusList](r.Client))`
-    so any PromotionStrategy change (e.g. a new active hydrated SHA) re-reconciles every TCS that references it;
+  - `Watches(&PromotionStrategy{}, CommitStatusGatePromotionStrategyWatchHandler[promoterv1alpha1.TimedCommitStatusList](r.Client), builder.WithPredicates(timedCommitStatusPromotionStrategyPredicate()))`
+    so a relevant PromotionStrategy change (spec, or a new active hydrated commit; see B16) re-reconciles every
+    TCS that references it;
   - `WithOptions(controller.Options{MaxConcurrentReconciles: ..., RateLimiter: ...})`;
   - child CommitStatuses are not watched.
+- **B16** `timedCommitStatusPromotionStrategyPredicate()` returns a `predicate.Funcs` whose Create, Delete and
+  Generic return `true` (unset funcs) and whose Update returns `true` iff any of: either object is not a
+  `*PromotionStrategy`; `metadata.generation` differs; `len(status.environments)` differs; some new
+  `status.environments[]` entry has a `Branch` not present in the old list; or, for some branch,
+  `Active.Hydrated` differs (`equality.Semantic.DeepEqual` on the whole `CommitShaState`). Otherwise it returns
+  `false` — in particular changes only to `Proposed.Hydrated`, `Active.Dry`/`Proposed.Dry`, `PullRequest`,
+  history or `status.conditions` are dropped.
 
 ## Literals
 
@@ -170,7 +182,6 @@ Setup
 | **L2** | field owner | `constants.TimedCommitStatusControllerFieldOwner` = `promoter.argoproj.io/timedcommitstatus-controller` |
 | **L3** | success description | `Time-based gate requirement met for %s environment` |
 | **L4** | pending description | `Waiting for %s duration gate to complete on %s environment` (duration via `time.Duration.String()`, then branch) |
-| **L5** | enqueue log reason | `time gate transition` |
 | **L6** | pending requeue | `time.Minute` |
 | **L7** | requeue fallback on settings error | `time.Hour` |
 
@@ -179,8 +190,7 @@ Setup
 - **X1** Server-side-applies one CommitStatus per evaluated environment (B9); deletes orphaned ones (B12)
   and emits `OrphanedCommitStatusDeleted` events via the helper.
 - **X2** Emits `CommitStatusPhaseChanged` events (B11) and Ready-transition events (via B1).
-- **X3** Calls `EnqueueCTP(ps.Namespace, utils.KubeSafeUniqueName(utils.GetChangeTransferPolicyName(ps.Name, branch)))`
-  for each transitioned branch (B14), so promotions blocked on the gate proceed without waiting for the CTP's own requeue.
+- **X4** Registers the CommitStatus controller-owner-UID field index on the manager's field indexer (B15).
 
 ## Examples
 
@@ -193,12 +203,17 @@ Setup
   success on later reconciles.
 - **EX3** spec duration changed from `2h` to `10s` on a pending env whose commit is older than 10s → next
   reconcile (triggered by the generation change) reports `success`, emits
-  `CommitStatusPhaseChanged` with `... changed from pending to success`, and enqueues that branch's CTP.
+  `CommitStatusPhaseChanged` with `... changed from pending to success`.
 - **EX4** spec environments reduced from dev/staging/prod to dev → staging and prod CommitStatuses deleted,
   dev kept.
 - **EX5** `spec.key: soak-time` → CommitStatus label `soak-time`, `spec.name` `soak-time/<branch>`.
 - **EX6** `spec.publishTo: []` → child `spec.publishTo` is a non-nil empty list.
 - **EX7** referenced PromotionStrategy does not exist → `status.environments` stays empty; Ready=False.
+- **EX8** Predicate (B16), base PS generation 1 with one env `environment/development` (active dry/hydrated
+  `dry-a`/`hyd-a`, proposed `dry-p`/`hyd-p`): Create/Delete/Generic → true; unchanged update → false;
+  generation+1 → true; an env `environment/staging` appended → true; active hydrated SHA changed → true;
+  proposed hydrated SHA changed → false; active dry SHA changed → false; `PullRequest = {ID: "7"}` → false;
+  `status.conditions` set → false.
 
 ## Freedom
 

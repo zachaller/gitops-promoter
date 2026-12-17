@@ -186,7 +186,11 @@ Reconcile (all steps in order; any error ends the reconcile)
 
 Setup and watches
 
-- **B16** `SetupWithManager(ctx, mcMgr)`: set `r.localClient = mcMgr.GetLocalManager().GetClient()`; read rate limiter
+- **B16** `SetupWithManager(ctx, mcMgr)`: set `r.localClient = mcMgr.GetLocalManager().GetClient()`; register the
+  controller-owner index on CommitStatuses with
+  `utils.RegisterControllerOwnerUIDFieldIndex(ctx, mcMgr.GetLocalManager().GetFieldIndexer(), &promoterv1alpha1.CommitStatus{})`
+  (required: `utils.CleanupOrphanedCommitStatuses` in B14b lists children by `utils.ControllerOwnerUIDField`; a
+  second registration on the same cache is a no-op; error wrapped `ArgoCDCommitStatus controller: %w`); read rate limiter
   `settings.GetRateLimiterDirect[promoterv1alpha1.ArgoCDCommitStatusConfiguration, mcreconcile.Request]`, max concurrency
   `settings.GetMaxConcurrentReconcilesDirect[promoterv1alpha1.ArgoCDCommitStatusConfiguration]`, and
   `r.watchLocalApplications = r.SettingsMgr.GetArgoCDCommitStatusControllersWatchLocalApplicationsDirect(ctx)` (errors wrapped).
@@ -198,13 +202,17 @@ Setup and watches
   - `Watches(&argocd.Application{}, <app handler>, WithEngageWithLocalCluster(r.watchLocalApplications), WithEngageWithProviderClusters(true), WithPredicates(applicationPredicate))`;
   - `Watches(&PromotionStrategy{}, <ps handler>, WithEngageWithLocalCluster(true), WithEngageWithProviderClusters(false), WithPredicates(promotionStrategyCreatePredicate))`.
 - **B18** Application handler (per cluster, `mchandler.TypedEventHandlerFunc`): increment
-  `metrics.ApplicationWatchEventsHandled`; list **all** ACS objects on the local cluster; return a request
-  `{NamespacedName of the ACS, ClusterName: <event's cluster>}` for the **first** ACS whose selector matches the event
-  object's labels (labels from the event object itself, so deletions still enqueue). Selector parse errors are logged and skipped.
+  `metrics.ApplicationWatchEventsHandled`; list **all** ACS objects on the local cluster with
+  `client.UnsafeDisableDeepCopy` and `client.DisableReadYourWritesConsistency` (the items are only read; the handler
+  runs on the informer's single delivery goroutine and MUST NOT wait for in-flight ACS status writes to round-trip; a
+  gate the cache has not seen yet is reconciled by its own create event); list error → logged, no requests. Return one
+  request `{NamespacedName of the ACS, ClusterName: <event's cluster>}` for **every** ACS whose selector matches the
+  event object's labels (labels from the event object itself, so deletions still enqueue), in List order. Selector
+  parse errors are logged and that ACS is skipped.
   `applicationPredicate`: Create, Delete, Generic → true; Update → true iff health status, sync status, sync revision or
   `health.lastTransitionTime` changed, or when either the old or the new object is not an `*argocd.Application`.
-  Only the first matching ACS (in List order) is enqueued per event; other matching ACSs are not (original behaviour,
-  keep it).
+  An Application selected by several ACSs (two strategies, or two keys over the same apps) MUST wake all of them
+  (EX9).
 - **B19** PromotionStrategy handler: on **Create only** (`promotionStrategyCreatePredicate`: create true; update, delete,
   generic false), enqueue every ACS in the PS namespace whose `spec.promotionStrategyRef.name` equals the PS name, using
   `EnqueueCommitStatusGatesForPromotionStrategy[promoterv1alpha1.ArgoCDCommitStatusList](ctx, localClient, ps)` and wrapping
@@ -248,6 +256,10 @@ Setup and watches
   with a legacy name, is deleted on the next reconcile; the current child keeps its parent-gate label.
 - **EX8** `spec.publishTo: []` → child `spec.publishTo` is an empty list and (after the CommitStatus controller runs)
   `status.phase == spec.phase`.
+- **EX9** Two ACSs on the same PS (keys `argocd-health-by-app`, `argocd-health-by-team`) selecting by labels `app` and
+  `team`; an Application carrying both labels → both settle with one `applicationsSelected` entry. Creating a second
+  matching Application (after both gates' error backoff has finished) → both ACSs are reconciled by that Application's
+  create event and show two entries.
 
 ## Freedom
 
