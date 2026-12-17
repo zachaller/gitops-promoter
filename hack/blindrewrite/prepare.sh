@@ -9,7 +9,8 @@ list() { (cd "$repo" && go run ./hack/speccheck -list "$1" "specs/$2.spec.md"); 
 for u in ${units//,/ }; do [[ -f "$repo/specs/$u.spec.md" ]] || { echo "no spec for $u" >&2; exit 1; }; done
 mkdir -p "$dest"
 # Copy without git history, build outputs or UI dependencies. bin/ is symlinked for envtest assets/tools.
-(cd "$repo" && tar --exclude=./.git --exclude=./bin --exclude='./ui/*/node_modules' --exclude=./cover.out --exclude=./_rewrites --exclude=./hack/blindrewrite/golden.sh --exclude=./hack/blindrewrite/audit.py -cf - .) | (cd "$dest" && tar -xf -)
+(cd "$repo" && tar --exclude=./.git --exclude=./bin --exclude='./ui/*/node_modules' --exclude=./cover.out --exclude=./_rewrites --exclude=./hack/blindrewrite/golden.sh --exclude=./hack/blindrewrite/audit.py \
+  --exclude=./specs/REWRITE_SPEC_FIXES.md --exclude=./specs/REWRITE_FEEDBACK.md --exclude=./specs/MAIN_SYNC.md -cf - .) | (cd "$dest" && tar -xf -)
 ln -s "$repo/bin" "$dest/bin"
 for u in ${units//,/ }; do
   for f in $(list implements "$u") $(list tests "$u"); do rm -f "$dest/$f"; done
