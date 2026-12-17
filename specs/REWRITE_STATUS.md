@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 09:20 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 09:51 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -42,3 +42,28 @@ two independent rewrites pass.
 | D10 | internal.controller--promotionstrategy | #1 PASS, #2 PASS | ✅ certified |
 | D11 | internal.controller--changetransferpolicy | #1 FAIL, #2 PASS, #3 PASS | ✅ certified |
 | A2c | internal.certrotation | #1 PASS, #2 PASS | ✅ certified |
+
+## Whole-tree assembly
+
+Each group passing on its own does not prove the rewrites fit together, so two complete trees were assembled with
+`hack/blindrewrite/assemble.sh <pick>`. Each tree starts from a sandbox with **all 62 rewritten units' sources and
+tests removed**. It overlays one passing rewrite of every group (`_rewrites/<group>-<n>/`), regenerates the derived
+code (deepcopy, CRDs, apply configurations, apiserver) from the *rewritten* API types, and then runs everything:
+build, vet, codegen drift, every unit's held-out tests, the full controller suite, and the golden checks
+(`promoter --help` output, CEL cost table, generated `view.gen.ts`).
+
+| Tree | Composition | Build / vet / drift | Held-out tests (28 packages) | Controller suite | Golden (cmdhelp, celcost, view2ts) |
+|---|---|---|---|---|---|
+| A | first passing rewrite of every group (C3-3, D11-2, A2c-1) | ✅ / ✅ / no drift | ✅ all ok | ✅ 611 s | ✅ all ok |
+| B | second passing rewrite of every group (C3-4, D11-3, A2c-2) | ✅ / ✅ / no drift | ✅ all ok | ✅ 622 s | ✅ all ok |
+
+The two trees share no rewritten source file: every hand-written, non-test Go file in them was written blind from the specs.
+Only the generated code (mock SCM, apply configurations, deepcopy, CRDs) and the held-out tests come from the generators and the original repository.
+
+Two problems showed up only at assembly time; both are fixed.
+- **Commit signing in the test network namespace.** This machine's global git config signs commits through a
+  local service that the isolated namespace cannot reach, so `internal/git` tests failed. The original code
+  failed the same way. `netns.sh` now turns off commit and tag signing.
+- **`promoter controller --help` differed in both trees.** The `internal.certrotation` spec left flag help text
+  free, but the CLI prints it. The spec now pins the four usage strings (B2). Group **A2c** re-wrote that unit
+  twice, blind, and both rewrites pass with the golden `--help` check. The trees use A2c in place of A2's certrotation.
