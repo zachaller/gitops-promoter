@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 05:14 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 05:17 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -19,8 +19,8 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | PASS | ✅ certified |
 | A6 | internal.webhookreceiver | PASS | PASS | ✅ certified |
 | A7 | internal.apiserver | - | PASS | in progress |
-| B1 (+ctrl) | internal.scms, internal.scms.fake | - | - | pending |
-| B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | - | - | pending |
+| B1 (+ctrl) | internal.scms, internal.scms.fake | running | - | in progress |
+| B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | PASS | - | in progress |
 | B3 (+scmserver) | internal.scms.azuredevops | - | - | pending |
 | B4 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | - | - | pending |
 | C1 | cmd, cmd.demo | - | - | pending |
