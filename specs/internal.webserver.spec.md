@@ -187,5 +187,11 @@ func filter(msg Message, c *gin.Context) (bool, error) // B11
 
 ## Notes
 
+- Known quirk, intentionally preserved: the `NoRoute` handler calls `c.FileFromFS("index.html", http.FS(distFS))`,
+  and `http.FileServer` answers any request for a path ending in `/index.html` with a redirect to `./`. With a
+  real dashboard build the redirect lands on `/`, which serves the SPA; without one (or for a missing
+  `/assets/...` file) clients can loop on redirects. Rewrites MUST keep the same handler (tests and the UI do not
+  depend on the loop, but changing it changes routing behavior).
+
 - `sendEvent` mutates the cached object's annotations/managedFields in place (it's the event's object); harmless because
   the cache transform of the dashboard manager already strips these.
