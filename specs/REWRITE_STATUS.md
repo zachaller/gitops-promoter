@@ -53,7 +53,7 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 |---|---|---|---|
 | P3r2 (+scmserver) | internal.scms.github | #1 PASS, #2 PASS | ✅ certified |
 | P4r2 (+ctrl) | internal.git | #1 PASS, #2 PASS | ✅ certified |
-| P5r2 | internal.controller--timedcommitstatus | #1 running | in progress |
+| P5r2 | internal.controller--timedcommitstatus | #1 PASS | in progress |
 | P6r2 | internal.controller--gitcommitstatus | - | pending |
 | A2r2 (+ctrl) | internal.cache, internal.settings | #1 PASS, #2 PASS | ✅ certified |
 | A4r2 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | #1 PASS, #2 PASS | ✅ certified |
@@ -68,7 +68,7 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | D2r2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | #1 PASS, #2 PASS | ✅ certified |
 | D3r2 | internal.controller--argocdcommitstatus | #1 PASS, #2 PASS | ✅ certified |
 | D4r2 | internal.controller--scheduledcommitstatus | #1 PASS, #2 running | in progress |
-| D5r2 | internal.controller--dependentssuccessfulcommitstatus | #2 PASS | in progress |
+| D5r2 | internal.controller--dependentssuccessfulcommitstatus | #1 running, #2 PASS | in progress |
 | D6r2 | internal.controller--webrequestcommitstatus | #1 PASS, #2 PASS | ✅ certified |
 | D8r2 | internal.controller--changetransferpolicyhistory | #1 PASS, #2 PASS | ✅ certified |
 | D9r2 | internal.controller--pullrequest | #1 PASS, #2 PASS | ✅ certified |
