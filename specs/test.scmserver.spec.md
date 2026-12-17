@@ -1196,6 +1196,10 @@ type WebhookDelivery struct {
   that depend on git results are committed under the store mutex so concurrent merges of one PR land exactly once.
 - **S2** Webhook deliveries run on goroutines tracked so `Shutdown` waits for them. The scheduler runs every 20ms.
 - **S3** Time comes from a single `now()` source (wall clock) so behavior delays are measured consistently.
+- **S4** Address accessors (`AdminURL`, `Addr`, `Domain`, and anything else that reads listener state) are
+  called from `Start`, from webhook delivery and from handlers. They MUST NOT be called while the caller
+  already holds the lock they take (Go mutexes are not reentrant): either give listener state its own lock
+  and never call an accessor while holding it or the store mutex, or compute addresses before locking.
 
 ## Side Effects
 

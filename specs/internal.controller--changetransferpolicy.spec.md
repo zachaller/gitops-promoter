@@ -435,8 +435,10 @@ RBAC markers (verbatim, on the reconciler):
     survive. A new PR has no labels.
 - **B35** `assembleCommitMessageWithTrailers(base, t)`:
   - Return `base` unchanged when `t` is empty.
-  - An empty `base` becomes ``Promote to `<target>` `` when `t[TrailerPullRequestTargetBranch]` is
-    non-empty, else `Promote`.
+  - An empty `base` becomes `` "Promote to " + "`" + target + "`" `` (the words `Promote to`, a space, then the
+    target branch wrapped in backticks; e.g. target `environment/dev` gives the subject
+    `` Promote to `environment/dev` ``) when `target = t[TrailerPullRequestTargetBranch]` is non-empty, else
+    `Promote`.
   - Return `base + "\n\n" + t.String()`. The trailers are then the final paragraph, which
     `git.ParseTrailersFromMessage` can parse.
 - **B36** `encodeTrailerDescription(s)` returns `json.Marshal(s)` as a string, for example `"a\nb"` with
