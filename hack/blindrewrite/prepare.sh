@@ -14,6 +14,13 @@ ln -s "$repo/bin" "$dest/bin"
 for u in ${units//,/ }; do
   for f in $(list implements "$u") $(list tests "$u"); do rm -f "$dest/$f"; done
   echo "$u: removed $(list implements "$u" | wc -l) source file(s), held out $(list tests "$u" | wc -l) test file(s)"
+  # Generated files that describe a unit's code (schemas with its doc comments, deepcopy, etc.) would let a
+  # rewriter reverse-engineer it; remove them too. The rewriter regenerates them with make.
+  if [[ "$u" == api.v1alpha1 ]]; then
+    (cd "$dest" && rm -rf config/crd/bases/promoter.argoproj.io_*.yaml api/v1alpha1/zz_generated.* applyconfiguration \
+      dist/install*.yaml hack/celcost/report.md ui/shared/src/types/generated/view.gen.ts api/view/v1alpha1/zz_generated.openapi.go)
+    echo "$u: removed generated files derived from it"
+  fi
 done
 echo "$units" > "$dest/.blind-units"
 echo "prepared $dest"
