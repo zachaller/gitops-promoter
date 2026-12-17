@@ -617,7 +617,7 @@ type blobObject struct {
   `could not unmarshal metadata file "<Path>" at revision "<Revision>": <Err>`. Callers discriminate
   with `errors.As`/`errors.AsType`; it MUST NOT be returned for unknown revisions or git failures.
 - **E5** T not a commit / not present: `"<T>" is not a commit in the history of active branch "<A>": <err> (stderr: <stderr>)`
-  (contains both `is not a commit` and `is not in the history of active branch`).
+  (tests match `is not a commit` on this error; `is not in the history of active branch` is matched on E6).
 - **E6** T not an ancestor of the active tip:
   `commit "<T>" is not in the history of active branch "<A>"; only a version that was on the active branch can be restored`.
 - **E7** T is a restore commit: `commit "<T>" carries Promoter-restored-from and cannot be restored to`.
