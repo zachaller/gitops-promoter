@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 05:43 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 05:44 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -26,7 +26,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | C1 | cmd, cmd.demo | PASS | PASS | ✅ certified |
 | C2 | hack.celcost, hack.view2ts, test.utils, test.scmserver.cmd | PASS | PASS | ✅ certified |
 | C3 | test.scmserver | - | - | pending |
-| C4 | api.v1alpha1 | - | - | pending |
+| C4 | api.v1alpha1 | FAIL | - | ⚠️ failing — spec fix / re-run |
 | D1 | internal.controller--core | - | - | pending |
 | D2 | internal.controller--commitstatus, internal.controller--scmprovider, internal.controller--clusterscmprovider, internal.controller--gitrepository, internal.controller--controllerconfiguration | - | - | pending |
 | D3 | internal.controller--argocdcommitstatus | - | - | pending |
