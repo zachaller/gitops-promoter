@@ -23,7 +23,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | PASS | PASS | ✅ certified |
 | B3 (+scmserver) | internal.scms.azuredevops | PASS | PASS | ✅ certified |
 | B4 (+scmserver) | internal.scms.bitbucket_cloud, internal.scms.bitbucket_datacenter | PASS | PASS | ✅ certified |
-| C1 | cmd, cmd.demo | PASS | running | in progress |
+| C1 | cmd, cmd.demo | PASS | PASS | ✅ certified |
 | C2 | hack.celcost, hack.view2ts, test.utils, test.scmserver.cmd | FAIL | - | ⚠️ failing — spec fix / re-run |
 | C3 | test.scmserver | - | - | pending |
 | C4 | api.v1alpha1 | - | - | pending |
