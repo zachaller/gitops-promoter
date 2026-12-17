@@ -56,7 +56,7 @@ keep their round-1 rewrites, which are re-checked against the new tests by the w
 | P5r2 | internal.controller--timedcommitstatus | - | pending |
 | P6r2 | internal.controller--gitcommitstatus | - | pending |
 | A2r2 (+ctrl) | internal.cache, internal.settings | #1 PASS, #2 PASS | ✅ certified |
-| A4r2 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | pending |
+| A4r2 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | #1 running | in progress |
 | A5r2 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | - | pending |
 | B1r2 (+ctrl) | internal.scms, internal.scms.fake | - | pending |
 | B2r2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | - | pending |
