@@ -1,6 +1,6 @@
 # Blind rewrite status
 
-Generated 2026-12-17 04:59 UTC. Each group is rewritten twice, independently, from its specs alone;
+Generated 2026-12-17 05:00 UTC. Each group is rewritten twice, independently, from its specs alone;
 a group is **certified** when both rewrites pass `hack/blindrewrite/verify.sh` (held-out tests, build, vet,
 codegen drift; +ctrl groups also run the full controller suite). Rewritten sources: `_rewrites/<group>-<n>/`.
 
@@ -14,10 +14,10 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | P6 (pilot) | internal.controller--gitcommitstatus | PASS | PASS | ✅ certified |
 | A1 (+ctrl) | internal.types.argocd, internal.types.conditions, internal.types.constants, internal.kinds, internal.version, internal.utils.gitpaths, internal.gitauth, internal.k8sfault | PASS | PASS | ✅ certified |
 | A2 (+ctrl) | internal.cache, internal.certrotation, internal.settings | PASS | PASS | ✅ certified |
-| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | PASS | FAIL | ⚠️ failing — spec fix / re-run |
+| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | PASS | running | in progress |
 | A4 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | running | in progress |
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | PASS | running | in progress |
-| A6 | internal.webhookreceiver | running | PASS | in progress |
+| A6 | internal.webhookreceiver | PASS | PASS | ✅ certified |
 | A7 | internal.apiserver | - | - | pending |
 | B1 (+ctrl) | internal.scms, internal.scms.fake | - | - | pending |
 | B2 (+scmserver) | internal.scms.gitlab, internal.scms.gitea, internal.scms.forgejo | - | - | pending |
