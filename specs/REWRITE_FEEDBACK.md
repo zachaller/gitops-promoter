@@ -339,4 +339,24 @@ fixes that addressed this log are summarized in [REWRITE_SPEC_FIXES.md](REWRITE_
 - B13 index location (3/3 D11 flagged); B13 List error; B40 omitempty; B47 empty tip; B51 Get errors; B53 nil autoMerge; B44
 - B30 vs B15: PR with empty ID+state → status.pullRequest nil → once deleted only released by deleting CTP
 - B5/B42: Reconcile-level wrap of history error
+
+== WHOLE-TREE ASSEMBLY (tree A) findings ==
+- HARNESS: internal/git tests failed in the isolated netns because the machine's global git config signs commits via a local service unreachable from the namespace (original code fails the same way). Pilot P4 verified pre-netns. FIX: netns.sh disables commit/tag signing via GIT_CONFIG_* env.
+- SPEC GAP (cross-unit): internal.certrotation spec listed "Flag help text wording" under Freedom, but those strings appear in `promoter controller --help` (cmdhelp golden). A2-1's wording differs → tree A golden cmdhelp FAIL. C1 golden passed only because it ran against original certrotation. FIX: exact usage strings added to B2, Freedom entry removed.
+
+== C3-4 (test.scmserver, from S4-clarified spec) == (10959 lines; scratch smoke test passed)
+- B-RL2 unclear; B17 Message replaces whole merge message?; B-REFRESH/MERGE unrelated histories (conflict)
+- B-GH2 messages/leeway; B-GH6 check-run context + app.id type (SDK needs number)
+- B-AZ1 ResourceAreas area/auth; B-AZ7 "stable GUIDs" per what; per-org PR numbering after delete/Reset
+- B-BB3 202 empty body breaks go-bitbucket JSON decode; <n> meaning
+- B-AUTH4 refers to undefined "basicPrincipal"
+- B-WH3 Gitea X-Hub-Signature hash (sha1?); B-WH6 Azure reopen mapping
+- B-GIT1 net/http/cgi rejects chunked bodies (custom CGI runner written)
+- B-GL1 singular; B-GT1 ancestor case; B-GT2 repo owner; B-BBDC1 missing version; B-BBDC2 <state> wording
+
+== A2c-1 / A2c-2 (internal.certrotation) ==
+- B3 join order unstated (both used bullet order SecretName, Namespace, ServiceName, APIServiceName).
+- B5 whether a half-made marker dir is removed on failure (both remove); marker-file wrap partially given (both: "failed to create cert rotation marker file: %w").
+- B7 markerDirCleanup.Start ignoring RemoveAll errors unstated (both ignore).
+- B9 could say cert-controller reads through mgr.GetClient().
 ```
