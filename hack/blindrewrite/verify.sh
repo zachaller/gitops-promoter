@@ -18,6 +18,8 @@ done
 mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | sort -u)
 mapfile -t cmds < <(printf '%s\n' "${cmds[@]}" | awk '!seen[$0]++')
 cd "$dest"
+# Build, vet and code generation are CPU-heavy: allow only one verify.sh in this phase at a time.
+mkdir -p "${BLIND_LOCKDIR:-/tmp/blindrewrite-slots}"; exec 8>"${BLIND_LOCKDIR:-/tmp/blindrewrite-slots}/build.lock"; flock 8
 echo "== go build ./..."; go build ./... || status=1
 for d in "${dirs[@]}"; do
   if [[ -f "$d/go.mod" || "$d" == hack/celcost ]]; then (cd "$d" && echo "== ($d) go build && go vet" && go build ./... && go vet ./...) || status=1
@@ -30,9 +32,10 @@ if [[ "${SKIP_GEN_CHECK:-}" != 1 ]]; then
     if [[ -n "$drift" ]]; then echo "$drift" | head -20; echo "generated output differs from the original"; status=1; else echo "no drift"; fi
   else tail -20 "$dest/.gencheck.log"; status=1; fi
 fi
+for c in "${cmds[@]}"; do bash -c "${c/go test/go test -run XXX_compile_only}" >/dev/null 2>&1 || true; done  # warm builds
+exec 8>&-  # release the build lock before running tests
 for c in "${cmds[@]}"; do
-  # Warm the build outside the namespace (module cache may need the network), then run isolated.
-  bash -c "${c/go test/go test -run XXX_compile_only}" >/dev/null 2>&1 || true
+  # Builds were warmed above, outside the namespace (module cache may need the network); run isolated.
   echo "== $c"; "$repo/hack/blindrewrite/slot.sh" bash -c "$c" || status=1
 done
 [[ $status -eq 0 ]] && echo "RESULT: PASS" || echo "RESULT: FAIL"
