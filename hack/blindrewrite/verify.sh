@@ -14,7 +14,24 @@ echo "== go build ./..."; go build ./... || status=1
 dir=$(dirname "$(list implements | head -1)")
 echo "== go vet ./$dir"; go vet "./$dir" || status=1
 cmd=$(list test_cmd)
-if [[ -n "$cmd" ]]; then echo "== $cmd"; bash -c "$cmd" || status=1; fi
+if [[ -n "$cmd" ]]; then
+  # Compile test binaries first (needs module cache/network), then run isolated and capped:
+  #  - each run gets its own network namespace (netns.sh), so fixed test ports never collide;
+  #  - at most VERIFY_SLOTS (default 2) test runs execute at once across all verify.sh processes.
+  echo "== go test -run XXX_compile_only (warm build)"; GOFLAGS= go test -count=1 -run XXX_compile_only "./$dir/" >/dev/null 2>&1 || true
+  slots="${VERIFY_SLOTS:-2}"; lockdir="${TMPDIR:-/tmp}/blindrewrite-slots"; mkdir -p "$lockdir"
+  exec 9>/dev/null; slot=""
+  while [[ -z "$slot" ]]; do
+    for i in $(seq 1 "$slots"); do
+      exec 9>"$lockdir/slot$i"
+      if flock -n 9; then slot=$i; break; fi
+    done
+    [[ -n "$slot" ]] || sleep 10
+  done
+  echo "== [slot $slot/$slots, isolated netns] $cmd"
+  GOPROXY=off "$repo/hack/blindrewrite/netns.sh" bash -c "$cmd" || status=1
+  exec 9>&-
+fi
 # Leak indicator: share of the rewrite's non-trivial lines that also occur in the original files.
 norm() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' "$@" | grep -vE '^(|[{}()]|\}\)|\)|return|return nil|return err|//.*|import \(|"[^"]*"|[A-Za-z0-9_]+ "[^"]*"|package .*|else \{|\} else \{|default:|break|continue)$' ; }
 orig=$(mktemp); new=$(mktemp)
