@@ -11,7 +11,8 @@ while true; do
     exec 9>"$lockdir/slot$i"
     if flock -n 9; then
       echo "[slot $i/$slots] $*" >&2
-      GOPROXY=off GOFLAGS="${GOFLAGS:-}" "$here/netns.sh" "$@"; rc=$?
+      # 9>&-: test processes must not inherit the lock, or an orphaned etcd/apiserver holds the slot forever.
+      GOPROXY=off GOFLAGS="${GOFLAGS:-}" "$here/netns.sh" "$@" 9>&-; rc=$?
       exit $rc
     fi
     exec 9>&-
