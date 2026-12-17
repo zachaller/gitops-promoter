@@ -621,6 +621,10 @@ type blobObject struct {
   identity always observes a (tip, drySha) pair that was published together.
 - **S4** The commit cache is only filled from git output; history-note cache entries live for the
   instance except as dropped by B40 (one sha) and B35a (all). Fetching a notes ref does not clear it.
+  This is safe because callers construct a new EnvironmentOperations per reconcile, so a cached note
+  can be stale (another identity wrote since) only within one reconcile. Examples that reuse an instance
+  across writes by another identity (e.g. a second Restore after an external unblock) assume a fresh
+  instance.
 - **S5** Remote snapshot entries are consumed by FetchNotes (notes refs) and dropped after this instance
   pushes a ref (B26, B27, B40, B49). Local ref cache entries are dropped whenever the instance changes
   that ref (B10a).
