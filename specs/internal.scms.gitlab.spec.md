@@ -163,7 +163,8 @@ Merge/Get → `failed to convert MR number to int64: %w`. Every call with a resp
 
 - **B12** `Create`: `POST /projects/{id}/merge_requests` with `title`, `source_branch=head`,
   `target_branch=base`, `description=desc`; op `create`; error returned unwrapped. Returns the MR
-  `iid` (not `id`) as decimal.
+  `iid` (not `id`) as decimal. A nil MR (or nil response) with a nil error is dereferenced (panic);
+  a rewrite MAY return an error instead but MUST NOT return an empty ID with a nil error.
 - **B13** `Update`: `PUT /projects/{id}/merge_requests/{iid}` with `title` and `description`; op
   `update`; error → `failed to update merge request: %w`.
 - **B14** `Close`: `PUT /projects/{id}/merge_requests/{iid}` with `state_event=close`; op `close`;
@@ -181,7 +182,7 @@ Merge/Get → `failed to convert MR number to int64: %w`. Every call with a resp
   (first page). If the SDK returns no response: record status `-1`, return error
   `received nil response from GitLab API: %w`. Otherwise record the status; error →
   `failed to list pull requests: %w`. First element → `Found=true`, `ID=iid`, `CreationTime=created_at`,
-  `SCMLabels` = a copy of its `labels` (names), `LabelsReported=true`. None → zero result.
+  `SCMLabels` = `slices.Clone(labels)` (nil stays nil, empty stays non-nil empty), `LabelsReported=true`. None → zero result.
 - **B18** `Get`: `GET /projects/{id}/merge_requests/{iid}`; op `get`; 404 → zero result, nil error;
   other error → `failed to get merge request: %w`; nil MR → zero result. `state` `merged` →
   `PullRequestMerged` with `MergedTargetSHA = mergedTargetSHA(mr)` and `MergedAt = merged_at` (if
@@ -198,7 +199,8 @@ Merge/Get → `failed to convert MR number to int64: %w`. Every call with a resp
   does not have succeeds (GitLab ignores it). No project label lookup.
 - **B23** `ensureProjectLabels`: page `GET /projects/{id}/labels?page=N&per_page=100` starting at 1,
   continuing with `page = resp.NextPage` while `resp.CurrentPage < resp.TotalPages` (stop on nil
-  response); error → `failed to list project labels: %w`. List calls are not recorded in metrics.
+  response). There is no guard against `NextPage == 0` while `CurrentPage < TotalPages`; a rewrite MAY
+  add one (stop the loop). Error → `failed to list project labels: %w`. List calls are not recorded in metrics.
   For each requested name not present: `POST /projects/{id}/labels` with `name` and
   `color = scms.AutoCreatedLabelColorHex` (`"#00254a"`); op `create-label`; a 409 response is
   treated as success (already exists); other error → `failed to create project label "<name>": %w`.

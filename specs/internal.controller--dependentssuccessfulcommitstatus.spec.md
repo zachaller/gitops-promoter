@@ -169,16 +169,18 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   &previousReady)`; it writes all of status (including `status.environments` set in memory and the
   `Ready` condition: True on success, False with `Reconciliation failed: <err>` on error). Never write
   status directly.
-- **B2** Get the DSCS; NotFound → `ctrl.Result{}`, nil. Other error → wrapped error.
+- **B2** Get the DSCS; NotFound → `ctrl.Result{}`, nil. Other error →
+  `failed to get DependentsSuccessfulCommitStatus %q: %w` (req.Name).
 - **B3** `previousReady = utils.RemoveReadyCondition(&dcs)` right after the Get. (This controller does
   not call `ensureControllerInstanceIDStable`.)
 - **B4** Get the PromotionStrategy `{dcs.Namespace, dcs.Spec.PromotionStrategyRef.Name}`. NotFound →
-  error `referenced PromotionStrategy %q not found: %w` (so `Ready=False`; tested). Other errors wrapped.
+  error `referenced PromotionStrategy %q not found: %w` (so `Ready=False`; tested). Other errors →
+  `failed to get PromotionStrategy %q: %w`. (Only the NotFound case has the special wording.)
 - **B5** Evaluate and write per-environment results (B7–B19); error → `failed to update DAG commit
   statuses: %w`.
 - **B6** On success return `ctrl.Result{RequeueAfter: d}` where `d` comes from
   `settings.GetRequeueDuration[promoterv1alpha1.DependentsSuccessfulCommitStatusConfiguration](ctx, r.SettingsMgr)`
-  (error → wrapped error).
+  (error → `failed to get requeue duration for DependentsSuccessfulCommitStatus %q: %w`, dcs.Name).
 
 ### Graph
 
@@ -199,8 +201,13 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   `depends on unknown branch "environment/ghost"`). Then detect cycles (e.g. Kahn's algorithm); any
   cycle, including a self-dependency → error containing `cycle` (exact:
   `environments contain a dependency cycle`). A diamond is valid.
-- **B10** In B5, graph errors are wrapped as `failed to build dependency graph: %w` /
-  `invalid dependency graph: %w`; nothing else is written in that reconcile.
+- **B10** In B5, graph errors are wrapped as follows (all then under B5's `failed to update DAG commit
+  statuses: ` prefix): `resolveDependentEnvironments` (B7) errors are returned **unwrapped**; `buildDAG`
+  (B8, e.g. duplicate branch) → `failed to build dependency graph: %w`; `validateDAG` (B9, unknown
+  branch, cycle) → `invalid dependency graph: %w`. Graph resolution and validation happen **before**
+  `status.environments` is reset (B15), so on a graph error the previous `status.environments` is kept
+  in memory and re-persisted unchanged by the deferred handler; nothing else is written in that
+  reconcile.
 
 ### Upstream evaluation
 
@@ -209,7 +216,10 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   own upstreams. So for diamond `dev → {e2e, perf} → prd` the result for `prd` is `[dev e2e perf]`.
   `buildUpstreamSnapshots` returns, for each ancestor in that order,
   `{Branch: a, Satisfied: !pending, Reason: reason}` with `(pending, reason) = isUpstreamPending(g, a,
-  targetDrySha, commitTime, statusByBranch)`. A root yields an empty (non-nil or nil) slice.
+  targetDrySha, commitTime, statusByBranch)`. A root yields a non-nil empty slice (the original
+  allocates both with `make(..., 0)`); `b` itself is never in its own ancestor list. Each ancestor is
+  evaluated independently (no memoisation; a diamond re-evaluates shared upstreams inside the B12
+  step 6 recursion).
 - **B12** `isUpstreamPending(g, u, target, curTime, status)` — evaluate in this order:
   1. `u` not in `status` → pending, `Waiting for "<u>" environment status to be reported`.
   2. `h := getEffectiveHydratedDrySha(status[u])`; `h != target` → pending,
@@ -250,10 +260,13 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   `utils.CommitStatusResourceName(ctx, dcs, branch)`; if it exists, keep it in the valid set (so orphan
   cleanup leaves it) and set `entry.GateEnvironmentCommitStatus =
   utils.GateEnvironmentCommitStatusFromCommitStatus(existing)`; NotFound → leave gate fields empty;
-  other errors → return error. Append the entry and continue.
+  other errors → return `failed to get existing DAG CommitStatus for branch %q: %w`. Append the entry
+  and continue.
   OTHERWISE phase = `pending` if isPending else `success`; apply the CommitStatus (B17) with sha =
-  `env.Proposed.Hydrated.Sha`; set `entry.GateEnvironmentCommitStatus` to the returned gate value; add
-  the CommitStatus to the valid set.
+  `env.Proposed.Hydrated.Sha` (error → `failed to set DAG commit status for branch %q: %w`); set
+  `entry.GateEnvironmentCommitStatus` to the returned gate value; add the CommitStatus to the valid set.
+  Do NOT use `utils.UpsertCommitStatus` for this apply: its `spec.name` is `key/branch`, but this unit
+  writes the bare key (B17).
 - **B17** CommitStatus apply (Server-Side Apply `Patch` with `utils.ApplyPatch{ApplyConfig: ...}`,
   `client.FieldOwner(constants.DependentsSuccessfulCommitStatusControllerFieldOwner)`,
   `client.ForceOwnership`), using the `acv1alpha1` apply configurations:
@@ -261,20 +274,25 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   - labels `utils.CommitStatusStandardLabels(dcs, branch, dcs.Spec.Key)` (so
     `promoter.argoproj.io/commit-status` = the key, e.g. `dependents-successful`);
   - controller owner reference to the DSCS (apiVersion `promoter.argoproj.io/v1alpha1`, kind
-    `DependentsSuccessfulCommitStatus`, name, UID, `controller=true`, `blockOwnerDeletion=true`);
+    `DependentsSuccessfulCommitStatus` — a fixed value, not read from the object's TypeMeta, which is
+    empty on typed Gets — name, UID, `controller=true`, `blockOwnerDeletion=true`);
   - spec: `repositoryReference.name = ps.Spec.RepositoryReference.Name`, `sha = proposed hydrated sha`,
     `name = dcs.Spec.Key` (the bare key — NOT `key/branch`), `description =
     utils.GateEnvironmentCommitStatusDescription(branch, phase, reason)`, `phase`;
     `publishTo = *dcs.Spec.PublishTo` only when `dcs.Spec.PublishTo != nil` (an explicit empty list
-    MUST be sent as empty, so the stored value is an empty list);
+    MUST be sent as empty, so the stored value is an empty list; a non-nil pointer to a nil slice is
+    passed through unchanged via `WithPublishTo(*dcs.Spec.PublishTo)`);
   - `url` only when `dcs.Spec.URL.Template != ""`: render with
     `utils.RenderStringTemplate(dcs.Spec.URL.Template, DAGURLTemplateData{...}, dcs.Spec.URL.Options...)`
     where `DependsOn = g.dependsOn[branch]`, `DependsOnQuery = buildDependsOnQuery(that)`,
     `Environment = branch`, `DependentsSuccessfulCommitStatus = *dcs`, `PromotionStrategy = ps`. The
     rendered URL MUST parse and have scheme `http` or `https`, else error
-    (`URL scheme is not http or https: <scheme>`); render/parse errors are returned.
+    (`URL scheme is not http or https: <scheme>`); render/parse errors are returned
+    (`failed to render URL template: %w`, `failed to parse URL: %w`). The apply error is
+    `failed to apply DAG CommitStatus: %w`.
   Before applying, Get the existing child: `previousPhase = existing.Spec.Phase` or `""` when NotFound
-  (other Get errors returned). After a successful apply call
+  (other Get errors → `failed to get existing DAG CommitStatus %q: %w`; this Get happens after the URL
+  is rendered and before the Patch). After a successful apply call
   `emitCommitStatusPhaseChangedEvent(r.Recorder, dcs, dcs.Spec.Key, branch, previousPhase, string(phase))`
   ([[internal.controller--core]]; emits `CommitStatusPhaseChanged` only on change, message
   `... changed from <prev|<none>> to <phase>`). Return the gate value
@@ -292,7 +310,11 @@ Private methods (names free, listed for orientation): `updateDependentsSuccessfu
   `promoterv1alpha1.LegacyPreviousEnvironmentCommitStatusKey` (`promoter-previous-environment`) delete
   it (NotFound on delete ignored) and emit Normal event reason `OrphanedCommitStatusDeleted`, action
   `CleaningOrphanedResources`, message `Deleted orphaned CommitStatus <name>`. Errors are wrapped and
-  returned. The legacy object is not owned by the DSCS (tested: it disappears once the DSCS is Ready).
+  returned: inner `failed to get legacy previous-environment CommitStatus %q: %w` /
+  `failed to delete legacy previous-environment CommitStatus %q: %w`, then
+  `failed to cleanup legacy previous-environment CommitStatus resources: %w`; the orphan cleanup error
+  is `failed to cleanup orphaned CommitStatus resources: %w`. Both run inside B5, so they also carry
+  the `failed to update DAG commit statuses: ` prefix. The legacy object is not owned by the DSCS (tested: it disappears once the DSCS is Ready).
 - **B20** Finally `utils.InheritNotReadyConditionFromObjects(dcs, promoterConditions.CommitStatusesNotReady,
   validCommitStatuses...)`.
 - **B21** `SetupWithManager`: rate limiter

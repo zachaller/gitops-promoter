@@ -213,7 +213,9 @@ func getFormattedRefs(head, base string) (string, string, error)                
   - Otherwise: `secret.Data["token"]` empty → error `azure DevOps token not found in secret`; connection =
     `azuredevops.NewPatConnection(orgURL, token)` (its `AuthorizationString` is
     `"Basic " + base64(":" + token)`); the token func MUST NOT be called.
-  `connection.BaseUrl` MUST equal the organization URL, e.g. `https://dev.azure.com/myorg`.
+  `connection.BaseUrl` MUST equal the organization URL, e.g. `https://dev.azure.com/myorg`, as the SDK
+  constructors normalize it: lower-cased with trailing `/` trimmed (so `MyOrg` becomes `myorg`). Use the
+  SDK constructors; do not build `Connection` by hand.
 - **B3** `getWorkloadIdentityToken`: get (or create and cache under `"<TenantID>/<ClientID>"`) an
   `azidentity.NewWorkloadIdentityCredential(&WorkloadIdentityCredentialOptions{ClientID, TenantID})`
   (error → `failed to create Azure workload identity credential: %w`), then
@@ -250,7 +252,8 @@ func getFormattedRefs(head, base string) (string, string, error)                
 - **B11** `CreateCommitStatus` (`POST {org}/{project}/_apis/git/repositories/{repoName}/commits/{sha}/statuses`)
   with `context{name: Spec.Name, genre: "promoter"}`, `state`, `description`, `targetUrl`.
   Metrics: `RecordSCMCall(ctx, gitRepo, SCMAPICommitStatus, create, 201 | 500-on-error, d, nil)`.
-  Error → `failed to create commit status: %w`. Success → `Status.Id = Itoa(created.id)`,
+  Error → `failed to create commit status: %w`. Success (`id`, `state` and `context` of the response are
+  dereferenced without nil checks) → `Status.Id = Itoa(created.id)`,
   `Status.Phase = map(created.state)`, `Status.Sha = Spec.Sha`; then call
   `setPullRequestStatusBestEffort` with a context bounded by `pullRequestStatusTimeout` (30s); return the
   same pointer regardless of the mirroring outcome.
@@ -277,6 +280,12 @@ All methods resolve the GitRepository `{obj.Namespace, Spec.RepositoryReference.
 `Project = repo.Spec.AzureDevOps.Project`. `Status.ID` is parsed with `strconv.Atoi` (error →
 `failed to convert PR ID to int: %w`). Metrics use api `PullRequest`, the success code noted, and 500
 for any error unless stated.
+Step order: `Update`, `Close`, `Merge`, `Get` do GitRepository lookup → ID parse → `git.NewClient`;
+`AddLabels`/`RemoveLabels` parse the ID first (B25/B26); `Create` does title check → lookup →
+`git.NewClient` → refs check (B16) → create. `FindOpen` uses the first list entry as is: a nil
+`pullRequestId`, `status` or `creationDate` on it is dereferenced (panic), it is not skipped and no
+error is returned; likewise `Create` dereferences the returned `pullRequestId`. A rewrite MAY return an
+error instead of panicking, but MUST NOT skip to a later entry.
 
 - **B15** `ensureRefsFormat`: `""` → `""`; already starts with `refs/` → unchanged; else
   `refs/heads/<name>`.

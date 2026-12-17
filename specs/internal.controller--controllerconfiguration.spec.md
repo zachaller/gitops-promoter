@@ -139,5 +139,17 @@ func controllerConfigurationInstallNamespacePredicate(namespace string) predicat
   "should have at least 1 items") come from the CRD schema in [[api.v1alpha1]], not from this
   controller. The test helpers `loadShippedControllerConfigurationForTests` and
   `testControllerConfigurationYAML` live in the test file and read `config/config/controllerconfiguration.yaml`.
+- Held-out test helpers used by other units' tests. `loadShippedControllerConfigurationForTests` is
+  defined in `internal/controller/controllerconfiguration_controller_test.go` (held out with this
+  unit) but called by `suite_test.go` (core) and `changetransferpolicy_controller_test.go`, so a
+  rewriter of this unit who wants to compile or vet the package before verification must provide a
+  stand-in with exactly this signature:
+  ```go
+  // Reads ../../config/config/controllerconfiguration.yaml (relative to internal/controller),
+  // strict-unmarshals it (unmarshalYamlStrict, suite_test.go) into a ControllerConfiguration and
+  // replaces its ObjectMeta with {Namespace: "default", Name: name, Labels/Annotations kept}.
+  // Read error: "read shipped controller configuration <path>: <err>".
+  func loadShippedControllerConfigurationForTests(name string) (*promoterv1alpha1.ControllerConfiguration, error)
+  ```
 - The tests call `Reconcile` directly with a fake recorder; this reconciler is not registered in the
   shared envtest suite.

@@ -196,10 +196,15 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
   - `proposedBranch` (B15), `activeBranch = env.Branch`;
   - `activePath` only when non-empty;
   - `activeCommitStatuses`: keys of `env.ActiveCommitStatuses` then of `ps.Spec.ActiveCommitStatuses`
-    (in that order, duplicates kept);
+    (in that order, not deduplicated: the original sends a key that appears in both lists twice);
   - `proposedCommitStatuses`: keys of `env.ProposedCommitStatuses` then `ps.Spec.ProposedCommitStatuses`,
     then the gate key from B5 appended if non-empty and not already present (so the gate key, e.g.
-    `dependents-successful`, is on every CTP even when the PS does not declare it);
+    `dependents-successful`, is on every CTP even when the PS does not declare it); apart from that gate
+    key check, env and PS keys are not deduplicated either;
+  - both CTP lists are `listType=map` keyed by `key` in the CRD, so an apply that carries the same key
+    twice (one key declared on both the environment and the PS) is rejected by the API server and
+    surfaces as the B18 error (`failed to apply ChangeTransferPolicy ...`) → PS `Ready=False`. Within one
+    level the PS CRD itself (also `listType=map`) already forbids duplicates. See Notes;
   - `autoMerge` only when `env.AutoMerge != nil` (copied value);
   - `pullRequest` only when `ps.Spec.PullRequest != nil`: an empty `PullRequestPolicySpec`, with
     `labels.expression = ps.Spec.PullRequest.Labels.Expression` when `Labels != nil`.
@@ -219,7 +224,8 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
   `metav1.IsControlledBy(ctp, ps)`: delete it (NotFound ignored; other error →
   `failed to delete orphaned ChangeTransferPolicy %q: %w`) and emit a `Normal` event on the PS,
   reason `constants.OrphanedChangeTransferPolicyDeletedReason`, action `CleaningOrphanedResources`,
-  message `fmt.Sprintf(constants.OrphanedChangeTransferPolicyDeletedMessage, ctp.Name)`. CTPs not
+  message `fmt.Sprintf(constants.OrphanedChangeTransferPolicyDeletedMessage, ctp.Name)`. A Delete that
+  returns NotFound emits no event. List error → `failed to list ChangeTransferPolicies: %w`. CTPs not
   controlled by this PS are left alone. (The CTP's own finalizer logic then releases its PullRequests.)
 
 ### Out-of-sync CTP nudging (enqueueOutOfSyncCTPs)
@@ -241,8 +247,19 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
   (a new chain replaces it), the CTP converges, or its state is swept (S4).
 - **B24** Enqueue: record the enqueue time for the key, then call `r.EnqueueCTP(namespace, name)` if
   it is non-nil.
-- **B25** A single-environment PS never enqueues: its own effective SHA is the target.
+- **B25** There is no special case keyed on the number of environments. "Single-environment" means
+  `len(ctps) == 1` in the call (the argument, not `ps.Spec.Environments`): that CTP's own effective SHA
+  is the batch target, so it is converged by the SHA comparison and is enqueued only through the
+  note-missing clause of B21 (PS UID remembered as note-based and this CTP's own note dry SHA empty,
+  as in EX6's second call). A single CTP that has a note, or whose PS UID was never note-based, is
+  never enqueued (EX1).
 - **B26** Iteration order of enqueues within one call follows the slice order of `ctps`.
+- **B27** A CTP with no state entry (never enqueued) counts as "not enqueued recently": its zero
+  last-enqueue time is more than one threshold ago, so its first disagreement enqueues immediately.
+  Retry-chain ticks (B23) enqueue unconditionally when they fire; they do not re-check the B22
+  spacing. Disagreements are compared by value (the pair of SHAs), so a disagreement that changes
+  A→B→A re-arms a fresh chain each time; an older chain whose value matches again simply keeps
+  ticking alongside (both stop when the CTP converges).
 
 ## State and Concurrency
 
@@ -307,8 +324,35 @@ hydrated commit time; notes shown as note.drySha, file as dry.sha):
   this controller creates CTPs exactly as in B14–B18, mirrors status per B9, deletes orphans per B19,
   and nudges per B20–B26. The `upstreamsPending` truth tables call `buildDAG`, `upstreamsPending`
   and `buildUpstreamSnapshots`, which belong to the CTP unit.
-- Test helpers defined in this unit's test file and used by other units' tests:
-  `promotionStrategyResource`, `declareDependentsSuccessfulGate`, `createDependentsSuccessfulCommitStatus`,
-  `argocdApplications`, `linearUpstreamsPending`, `testPromotionStrategyYAML`.
+- Held-out test helpers used by other units' tests. They are defined in
+  `internal/controller/promotionstrategy_controller_test.go` (held out with this unit); other units'
+  tests (and `suite_test.go`) call them, so a rewriter of this unit that wants to compile or vet the
+  package before verification must provide stand-ins with exactly these signatures (imports:
+  `v1 "k8s.io/api/core/v1"`, `promoterv1alpha1`):
+  ```go
+  // Builds (does not create) objects named <name>-<random>-{sec,scm,gr,ps} in namespace: a SCM Secret,
+  // ScmProvider and GitRepository from the shared scmTarget, CommitStatuses "development-<gr>" and
+  // "staging-<gr>" (phase pending), and a PS with environments development/staging/production whose
+  // orderCommitStatusRef is {Group: promoter.argoproj.io, Kind: DependentsSuccessfulCommitStatus, Name: <ps name>}.
+  // Returns the PS name first.
+  func promotionStrategyResource(ctx context.Context, name, namespace string) (string, *v1.Secret, *promoterv1alpha1.ScmProvider, *promoterv1alpha1.GitRepository, *promoterv1alpha1.CommitStatus, *promoterv1alpha1.CommitStatus, *promoterv1alpha1.PromotionStrategy)
+  // Sets ps.Spec.OrderCommitStatusRef to {promoter.argoproj.io, DependentsSuccessfulCommitStatus, ps.Name}.
+  func declareDependentsSuccessfulGate(ps *promoterv1alpha1.PromotionStrategy)
+  // Creates (Expect Succeed) the DependentsSuccessfulCommitStatus named by orderCommitStatusRef.Name
+  // (ps.Name when empty) with promotionStrategyRef ps.Name and key DependentsSuccessfulCommitStatusKey.
+  func createDependentsSuccessfulCommitStatus(ctx context.Context, ps *promoterv1alpha1.PromotionStrategy)
+  ```
+  `argocdApplications`, `linearUpstreamsPending` and `testPromotionStrategyYAML` are used only by this
+  unit's own tests.
+- Original behaviour: Reconcile defers a closure (needed for the B3 skip flag) that calls
+  `utils.HandleReconciliationResult`. Because `recover()` inside that function is then not called
+  directly by the deferred function, it returns nil, so the panic recovery of [[internal.utils#B21]] is
+  silently disabled for this controller (controller-runtime still recovers the panic, but no
+  `Ready=False` status or event is written). Tests do not observe this. B1 keeps the closure; a rewrite
+  MAY add its own `recover()` in the closure that converts a panic into `err` before calling the handler.
+- Original behaviour: B16 does not deduplicate commit-status keys shared by an environment and the PS
+  level, so such a PS fails to apply its CTPs (API server rejects the duplicate map key) instead of
+  merging them.
+- Original behaviour: the hourly sweep timer (S4) is never stopped; it lives as long as the process.
 - `DependentsSuccessfulCommitStatusKey` must stay `dependents-successful` (asserted; defined in
   [[api.v1alpha1]]).

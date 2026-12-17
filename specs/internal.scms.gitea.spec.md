@@ -130,7 +130,8 @@ func (pr *PullRequest) listAllRepoLabels(owner, repo string) ([]*gitea.Label, er
 - **B5** Phase → state: `failure`→`failure`, `pending`→`pending`, `success`→`success`; any other phase
   → error `cannot map promoter commit phase '<phase>' to a gitea commit status` (no HTTP call).
 - **B6** `Set`: GitRepository `{csObj.Namespace, Spec.RepositoryReference.Name}` (error →
-  `failed to get repo: %w`); `POST /api/v1/repos/{owner}/{repo}/statuses/{sha}` (`CreateStatus`) with
+  `failed to get repo: %w`); then the B5 phase mapping (its error returned unwrapped), so a lookup error
+  wins over an unmappable phase; `POST /api/v1/repos/{owner}/{repo}/statuses/{sha}` (`CreateStatus`) with
   `state`, `target_url=Spec.Url`, `description=Spec.Description`, `context=Spec.Name`. Record
   `RecordSCMCall(ctx, repo, SCMAPICommitStatus, create, resp.StatusCode, d, nil)` when a response
   exists. Error → `failed to set commit status: %w`. Success → `Status.Id` = the returned status ID
@@ -147,7 +148,9 @@ Get/labels: `failed to convert PR ID to int: %w`). Calls with a response are rec
 `RecordSCMCall(ctx, repo, SCMAPIPullRequest, <op>, resp.StatusCode, d, nil)`.
 
 - **B7** `Create`: `POST /api/v1/repos/{owner}/{repo}/pulls` with `head`, `base`, `title`, `body`;
-  op `create`; error unwrapped; returns the PR `number` (`Index`) as decimal.
+  op `create`; error unwrapped; returns the PR `number` (`Index`) as decimal. A nil PR with a nil error
+  is dereferenced (panic), as in B9 and `Get`; a rewrite MAY return an error instead but MUST NOT
+  treat it as success.
 - **B8** `Update`: `PATCH /api/v1/repos/{owner}/{repo}/pulls/{index}` with `title` and `body`
   (`EditPullRequestOption{Title: title, Body: &description}`); op `update`; error unwrapped.
 - **B9** `checkOpenPR`: `GET /api/v1/repos/{owner}/{repo}/pulls/{index}`; op `get`; error →

@@ -103,7 +103,8 @@ func commas(n uint64) string                 // B7
   cr.MessageExpressionMaxCost}` (not multiplied by cardinality). Then recurse into properties in sorted name order with
   `c.ChildPropertyContext(&p, name)` and path `path + "." + name`; into `Items.Schema` with `c.ChildItemsContext` and path
   `path + "[]"`; into `AdditionalProperties.Schema` with `c.ChildAdditionalPropertiesContext` and path `path + "{}"`.
-  The root path is `""`.
+  The root path is `""`. A type-info or compile warning records no rule for that node but does not stop the
+  walk: the children are still visited.
 - **B5** `analyze(s, version)`: nil schema → empty report; else `walk(s, val.RootCELContext(s), "", ...)`, total = saturating
   sum of all rule costs, then rules stable-sorted by cost descending, ties by path ascending.
 - **B6** `render` output, byte-exact:
@@ -132,7 +133,7 @@ func commas(n uint64) string                 // B7
   `Warnings:\n\n`, one `- <warning>\n` each, then `\n`. (There is a blank line after the summary table: the summary loop
   is followed by a single `\n`.)
 - **B7** Formatting helpers: `pct(v, limit)` = `-` if limit is 0, else `fmt.Sprintf("%.2f%%", v/limit*100)` in float64.
-  `code(s)`: replace `\n` with a space and `|` with `\|`, trim spaces; empty → `""`; longer than 120 bytes → first 117 bytes +
+  `code(s)`: replace `\n` with a space and `|` with `\|`, trim spaces; empty → the empty string (no backticks); longer than 120 bytes → first 117 bytes +
   `...`; wrap in backticks. `commas(n)`: decimal with `,` thousands separators (e.g. `7903503` → `7,903,503`, `600` → `600`).
 
 ## Examples

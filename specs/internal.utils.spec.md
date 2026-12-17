@@ -308,6 +308,11 @@ func (p processTLSPolicy) empty() bool
   a transition is a different Status or a different Reason (message-only changes are not transitions).
   Event: `recorder.Eventf(obj, nil, eventType, condition.Reason, "Reconciling", condition.Message)` with
   eventType `Warning` when Status is False, else `Normal`.
+  - **B28.1** "condition" is the B23 condition (B25) or the fallback condition (B27.5). In the original,
+    when the reconciler left its own Ready (B23 first case) and `*err` is nil, the condition pointer
+    aliases the conditions slice, which the patch response decodes into, so the event reads the
+    server-returned Ready. Its Status, Reason and Message equal what was applied, so a rewrite MAY read
+    the computed condition instead.
 - **B29** `InheritNotReadyConditionFromObjects(parent, reason, children...)`: sort a **copy** of the
   children by name; for the first child that matches one of these, set the parent's Ready condition
   (`meta.SetStatusCondition`, overriding any existing one) to `{Type: Ready, Reason: reason,
@@ -355,7 +360,10 @@ func (p processTLSPolicy) empty() bool
 - **B42** `GetScmProviderAndSecretFromRepositoryReference(ref, obj)`: Get GitRepository `{obj ns, ref.Name}`
   (error → `failed to get GitRepository: <err>`); provider via B40 (error returned as is); secret namespace =
   `settingsMgr.GetControllerNamespace()` when the provider's `GetObjectKind().GroupVersionKind().Kind` is
-  `ClusterScmProvider`, else the provider's namespace. When `spec.secretRef` is nil: Azure DevOps with
+  `ClusterScmProvider`, else the provider's namespace. `<Kind>` below is that same GVK Kind, as the
+  client filled it in (the cache-backed and fake clients set it, so tests see `ScmProvider` /
+  `ClusterScmProvider`). A rewrite MAY use `repo.Spec.ScmProviderRef.Kind` instead: B40 only accepts the
+  two kinds and fetches the matching type, so the result is the same whenever the client sets TypeMeta. When `spec.secretRef` is nil: Azure DevOps with
   `WorkloadIdentity` set → return the provider and an empty `&v1.Secret{}`; otherwise error
   `<Kind> "<name>" has no secretRef`. Else Get the Secret `{secretNamespace, secretRef.Name}`: NotFound →
   `secret from <Kind> not found: <err>`; other → `failed to get Secret from <Kind>: <err>`.

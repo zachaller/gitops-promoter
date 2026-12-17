@@ -54,9 +54,10 @@ func GetProjectDir() (string, error)
 
 - **B1** `Run(cmd)`: set `cmd.Dir` to `GetProjectDir()` (error ignored) and also `os.Chdir` there (a chdir
   failure is written to GinkgoWriter as `chdir dir: <err>\n`, not returned); set
-  `cmd.Env = append(os.Environ(), "GO111MODULE=on")`; write `running: <args joined by space>\n` to GinkgoWriter;
+  `cmd.Env = append(os.Environ(), "GO111MODULE=on")`; `command = strings.Join(cmd.Args, " ")` (so it includes
+  the program name as `cmd.Args[0]`); write `running: <command>\n` to GinkgoWriter;
   return `cmd.CombinedOutput()`. On error return the output and
-  `fmt.Errorf("%s failed with error: (%w) %s", command, err, output)`.
+  `fmt.Errorf("%s failed with error: (%w) %s", command, err, string(output))`.
 - **B2** `InstallPrometheusOperator`: `kubectl create -f https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.68.0/bundle.yaml`
   via `Run`; returns its error.
 - **B3** `InstallCertManager`: `kubectl apply -f https://github.com/jetstack/cert-manager/releases/download/v1.5.3/cert-manager.yaml`;

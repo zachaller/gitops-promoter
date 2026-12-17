@@ -112,13 +112,15 @@ Reconcile order (each step runs only if the previous ones did not return):
 - **B3** Finalizer handling (`promoterv1alpha1.RestoreActiveCommitFinalizer`), **before** the Ready
   condition is cleared:
   1. Not terminating and finalizer absent → add it with a single `r.Update` (no Get-retry loop; a
-     conflict is returned as the reconcile error), then continue with B4.
+     conflict is returned as the reconcile error, wrapped `failed to add finalizer: %w`), then continue
+     with B4.
   2. Not terminating and finalizer present → continue with B4.
   3. Terminating and finalizer absent → return `ctrl.Result{}`, nil (nothing else).
   4. Terminating and finalizer present → if the RAC does **not** block the environment, run the
      unblock procedure (B12) first; an unblock error is returned and the finalizer is kept. Then
      remove the finalizer with a single `r.Update` and return (error wrapped
-     `failed to remove finalizer: %w`). When the RAC still blocks the environment, the finalizer is
+     `failed to remove finalizer: %w`). On either error Reconcile returns `ctrl.Result{}` and that
+     error immediately (no further steps, Ready not cleared). When the RAC still blocks the environment, the finalizer is
      removed **without** any git write (deleting the RAC, or deleting the PromotionStrategy, does not
      release the hold).
 - **B4** `previousReady = utils.RemoveReadyCondition(&rc)`.
@@ -138,12 +140,14 @@ Reconcile order (each step runs only if the previous ones did not return):
   object (name/namespace only) so the response does not overwrite the in-memory status; copy the
   resulting `OwnerReferences` back into `rc`. Error → `failed to set owner reference on
   RestoreActiveCommit %q: %w`.
-- **B8** WHEN the restore is already recorded (`status.restoredFrom == spec.sha`):
+- **B8** WHEN the restore is already recorded (`status.restoredFrom == spec.sha`, a plain string
+  comparison; `spec.sha` is required by the CRD to be a 40/64-hex SHA, so it is never empty):
   - and the RAC blocks the environment → do nothing (no clone, no git write) and return the periodic
     requeue result (B14);
   - and it does not block → **unblock and self-delete**: run the unblock procedure (B12; error
-    returned), then `r.Delete(rc)` ignoring NotFound (other errors wrapped), return `ctrl.Result{}`,
-    nil. Stamping before deleting means a CTP reconcile in between never sees a blocked note without a
+    returned unchanged), then `r.Delete(rc)` ignoring NotFound (other errors wrapped
+    `failed to delete RestoreActiveCommit after blockEnvironment was set false: %w`), return
+    `ctrl.Result{}`, nil. Stamping before deleting means a CTP reconcile in between never sees a blocked note without a
     RAC.
 - **B9** Otherwise perform the restore: resolve ScmProvider, Secret and GitRepository with
   `utils.GetScmProviderSecretAndGitRepositoryFromRepositoryReference(ctx, r.Client, r.SettingsMgr,
@@ -152,8 +156,12 @@ Reconcile order (each step runs only if the previous ones did not return):
   ctp.Spec.RepositoryReference.Name})`; build `git.NewEnvironmentOperations(gitRepo, gap,
   rc.Namespace+"/"+rc.Name+"-revert")`; `CloneRepo`; then
   `RestoreActiveBranch(ctx, ctp.Spec.ActiveBranch, ctp.Spec.ActivePath, rc.Spec.Sha)`. The clone
-  MUST be removed (`RemoveClone`, error only logged) when this reconcile ends. Each failure is
-  returned wrapped with context (repo name / ScmProvider name / branch and sha).
+  MUST be removed (`RemoveClone`, error only logged) when this reconcile ends; the removal is
+  deferred right after `NewEnvironmentOperations`, so it also runs when `CloneRepo` itself fails. Each
+  failure is returned wrapped with context (repo name / ScmProvider name / branch and sha); the
+  original's prefixes are `failed to get ScmProvider and secret for repo %q: %w`,
+  `failed to create git auth provider for ScmProvider %q: %w`, `failed to clone repo %q: %w` and
+  `failed to restore %q to %q: %w` (branch, sha).
 - **B10** WHEN `RestoreActiveBranch` fails with a `*git.RestoreAlreadyReleasedError` (the active tip
   already is a restore of `spec.sha` whose note already carries the unblock stamp) THEN emit a
   `Normal` event, reason `constants.RestoreAlreadyReleasedReason`, action `Deleting`, message
@@ -172,27 +180,35 @@ Reconcile order (each step runs only if the previous ones did not return):
      empty → log and return nil (nothing to unblock).
   2. Load the CTP named `utils.ChangeTransferPolicyNameForEnvironment(spec.promotionStrategyRef.name,
      spec.branch)` directly, **without** requiring the PromotionStrategy or the branch to still exist
-     on it (empty ref name or branch → error). If the CTP is NotFound → log and return nil so the
-     finalizer can still be released.
+     on it (empty ref name or branch → error `RestoreActiveCommit %q has empty promotionStrategyRef or
+     branch`; Get error → `failed to get ChangeTransferPolicy %q: %w`). If the CTP is NotFound (checked
+     with `IsNotFound` through the wrap) → log and return nil so the finalizer can still be released;
+     any other error → `failed to resolve ChangeTransferPolicy for unblock: %w`.
   3. Resolve provider/secret/repo and auth as in B9, build operations with the same
      `-revert` clone identity, `CloneRepo`, then `FetchNotes`, then
      `UnblockRestore(ctx, status.activeSha, time.Now())`. Remove the clone when done.
-  4. If `UnblockRestore` reports it wrote the stamp, emit `Normal` event reason `RestoreUnblocked`,
-     action `Unblocking`, message `Stamped Promoter-restore-unblocked-at on <activeSha> so promotion
-     may resume`. Writing is idempotent (an existing stamp is not rewritten).
+  4. If `UnblockRestore` returns true, emit `Normal` event reason `RestoreUnblocked`, action
+     `Unblocking`, message `Stamped Promoter-restore-unblocked-at on <activeSha> so promotion may
+     resume`. [[internal.git#B58]] returns true both when it wrote the stamp and when the note
+     already carried it, so the event is emitted again on an idempotent second pass (e.g. the
+     finalizer pass after B8's self-delete); it returns false only when `activeSha` is not a restore
+     commit. Writing is idempotent (an existing stamp is not rewritten).
 - **B13** The restore runs at most once per RAC: after B11 has been persisted, every later reconcile
   takes the B8 path and never clones or calls `RestoreActiveBranch` again, so a later promotion on the
   active branch is never overwritten.
 - **B14** Periodic requeue result: `ctrl.Result{RequeueAfter: d}` where `d` is
   `settings.GetRequeueDuration[promoterv1alpha1.RestoreActiveCommitConfiguration](ctx, r.SettingsMgr)`
   (ControllerConfiguration `spec.restoreActiveCommit.workQueue.requeueDuration`; shipped default 5m,
-  tests shorten it to 200ms). This requeue is what drives the B8 unblock when `blockEnvironment` was
+  tests shorten it to 200ms). Error → `failed to get requeue duration for RestoreActiveCommit: %w`
+  (returned with `ctrl.Result{}`). This requeue is what drives the B8 unblock when `blockEnvironment` was
   already false at creation.
 - **B15** `SetupWithManager` reads the rate limiter (`settings.GetRateLimiterDirect[RestoreActiveCommitConfiguration,
   ctrl.Request]`) and max concurrent reconciles (`settings.GetMaxConcurrentReconcilesDirect[...]`)
   directly from the API server (errors wrapped), then registers
   `For(&RestoreActiveCommit{})` with predicate `predicate.Or(GenerationChangedPredicate{}, an update
-  predicate that is true when the old object has no deletionTimestamp and the new one has one)`, and
+  predicate that is true when the old object has no deletionTimestamp and the new one has one)`
+  (that second predicate is a `predicate.Funcs` with only `UpdateFunc` set, so its Create, Delete and
+  Generic events return true by default), and
   `controller.Options{MaxConcurrentReconciles, RateLimiter}`. (Create events pass through
   GenerationChangedPredicate; metadata-only updates such as label or ownerReference edits do not
   trigger a reconcile; a delete request does.)
@@ -212,7 +228,7 @@ Reconcile order (each step runs only if the previous ones did not return):
 | Finalizer | `promoterv1alpha1.RestoreActiveCommitFinalizer` (`restoreactivecommit.promoter.argoproj.io/finalizer`) |
 | Field owner | `constants.RestoreActiveCommitControllerFieldOwner` (`promoter.argoproj.io/restoreactivecommit-controller`) |
 | Clone identity | `<namespace>/<name>-revert` |
-| Event reasons | `Restored`, `AlreadyRestored` (action `Restoring`); `RestoreUnblocked` (action `Unblocking`); `RestoreAlreadyReleased` (action `Deleting`) |
+| Event reasons | `Restored`, `AlreadyRestored` (action `Restoring`); `RestoreUnblocked` (action `Unblocking`); `RestoreAlreadyReleased` (action `Deleting`). Only `RestoreAlreadyReleased` has a constant (`constants.RestoreAlreadyReleasedReason`/`...Message`); the other three reasons and their messages are string literals in the controller — do not add constants to [[internal.types.constants]]. |
 | Owner ref | apiVersion `promoter.argoproj.io/v1alpha1`, kind `ChangeTransferPolicy`, controller=true, blockOwnerDeletion=true |
 
 ## State and Concurrency
@@ -251,6 +267,19 @@ Reconcile order (each step runs only if the previous ones did not return):
 
 ## Notes
 
+- Held-out test helpers used by other units' tests. They are defined in
+  `internal/controller/restoreactivecommit_controller_test.go` (held out with this unit) and called by
+  `changetransferpolicy_controller_test.go`; a rewriter of this unit who wants to compile or vet the
+  package before verification must provide stand-ins with exactly these signatures (import
+  `"k8s.io/apimachinery/pkg/types"`):
+  ```go
+  // Eventually: Get the RestoreActiveCommit at key, set spec.blockEnvironment = ptr(false), Update.
+  func clearRevertBlockEnvironment(ctx context.Context, key types.NamespacedName)
+  // Returns (does not create) a PromotionStrategy name/"default" on repoName with one environment
+  // {Branch: branch} and orderCommitStatusRef {promoter.argoproj.io, DependentsSuccessfulCommitStatus,
+  // "missing-order-gate"} (a gate that does not exist, so the PS controller never creates a CTP).
+  func promotionStrategyForRestore(name, repoName, branch string) *promoterv1alpha1.PromotionStrategy
+  ```
 - Test helpers used by this unit's tests but defined elsewhere: `changeTransferPolicyNameForRevert`,
   `deleteRestoreActiveCommitsForPolicy`, `fetchPromotionHistoryNote` (CTP unit tests/impl),
   `restoreActiveBranchViaGit`, `unblockRestoreViaGit` (suite_test.go). Integration tests in this file

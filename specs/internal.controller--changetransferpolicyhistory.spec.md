@@ -165,7 +165,10 @@ RBAC markers (verbatim):
      - `LoadHistoryNotes(ctx, shas...)`, with error `"failed to prefetch history notes: %w"`;
      - the commits named by each sha's `GetTrailers` value of `TrailerShaHydratedProposed` (errors
        skipped), with `LoadCommits` when there are any, with error
-       `"failed to prefetch proposed history commit objects: %w"`.
+       `"failed to prefetch proposed history commit objects: %w"`. This prefetch deliberately reads
+       the **commit-message** trailers (`gitOps.GetTrailers`), not the promotion-history note that
+       B11 reads; keep it that way (a note-derived list could name commits `LoadCommits` cannot fetch,
+       turning a warm-up into a reconcile error). Missing prefetches only cost on-demand reads later.
   4. Build the snapshot index. Walk `shas` newest first and take the history trailers of each sha
      (failures are skipped). Skip any whose `TrailerRestoredFrom` is non-empty, because a restore note
      is a copied snapshot. Skip any whose `TrailerShaHydratedActive` is empty. Otherwise store the
@@ -195,7 +198,8 @@ RBAC markers (verbatim):
     absent or does not parse.
   - Finally `PullRequest.MergedTargetSha = sha`. The note lives on the merged target commit itself.
 - **B12** `populateProposedCommitStatuses(ctx, h, t)` sets `h.Proposed.CommitStatuses` to a new
-  non-nil slice, with one entry per proposed key from `getCommitStatusKeysFromTrailers(t)`:
+  non-nil slice, with one entry per proposed key from `getCommitStatusKeysFromTrailers(t)` (`Key` = that
+  key, in the order the keys were returned):
   - `Phase` = `<proposedPrefix><key>-phase`;
   - `Url` = `<proposedPrefix><key>-url`, or `""` when it is non-empty but not http(s), which is logged
     as an error;
@@ -210,7 +214,8 @@ RBAC markers (verbatim):
 - **B14** `getCommitStatusKeysFromTrailers(ctx, t)` returns the active keys (`TrailerCommitStatusActivePrefix`)
   and the proposed keys (`TrailerCommitStatusProposedPrefix`), each extracted as in **status key
   extraction**:
-  - a remainder that is empty or has no `-` is skipped;
+  - a remainder that is empty or has no `-` is skipped; a remainder that starts with `-` (e.g. just
+    `-phase`) is NOT skipped and yields the empty key `""` (original behaviour, see Notes);
   - the keys are de-duplicated;
   - the order is unspecified because it follows map iteration;
   - each result is non-nil, possibly empty.
@@ -309,3 +314,7 @@ RBAC markers (verbatim):
   and key helpers directly.
 - `getFirstTrailerValue`, `removeKnownTrailers`, `encodeTrailerDescription` and
   `changeTransferPolicyNameForRevert` are declared by the CTP unit.
+- Original behaviour: B14 returns an empty key for a trailer whose remainder is `-<suffix>` (e.g.
+  `<activePrefix>-phase`). The resulting history commit status has `Key: ""`, which the CRD's
+  `MinLength=1` on the key would reject when the status is applied. The promoter never writes such a
+  trailer itself, so this only matters for hand-written trailers.

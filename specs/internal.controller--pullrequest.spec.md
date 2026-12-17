@@ -49,7 +49,8 @@ without modifying the object.
   (`unknown` is NOT terminal; `merged` is terminal with or without `mergedTargetSha`.)
 - **Finalized** (only meaningful when Terminating): `status.id == ""`, or `status.state` ∈ {`closed`,
   `unknown`}, or (`status.state == merged` and `status.mergedTargetSha != ""`). `merged-or-closed`,
-  `open` and merged-without-sha are not finalized.
+  `open` and merged-without-sha are not finalized. `pullRequestStatusIsFinalized` looks only at
+  `status` and does NOT check the deletion timestamp; callers combine it with Terminating.
 - **Released**: Terminating and the promoter finalizer `promoterv1alpha1.PullRequestFinalizer`
   (`pullrequest.promoter.argoproj.io/finalizer`) is absent.
 - **SCM-synced digest**: hex-encoded SHA-256 of `spec.title + "\x00" + spec.description`; stored in
@@ -171,7 +172,8 @@ func (t trailers) String() string
 
 - **B4** Released (promoter finalizer absent) → return `ctrl.Result{}`, nil. No SCM calls at all,
   however many reconciles arrive (another controller's finalizer may keep the object around).
-- **B5** Finalized → `releaseFinalizer` (single `r.Update`; error `failed to remove finalizer: %w`),
+- **B5** Finalized → `releaseFinalizer` (single `r.Update`; the `failed to remove finalizer: %w` wrap
+  is added inside `releaseFinalizer` and Reconcile returns that error unchanged),
   then call `utils.RemoveReadyCondition(&pr)` again (the Update response may have restored a stale
   persisted Ready condition), return `ctrl.Result{}` and the release error. No SCM call.
 - **B6** Otherwise build the provider (B27) and call `provider.Get(ctx, pr)` (error →
@@ -196,8 +198,10 @@ func (t trailers) String() string
 ### Non-terminating lane
 
 - **B7** Ensure the finalizer: if absent, add it with a single `r.Update` (error `failed to add
-  finalizer: %w`, no Get-retry loop). Then call `utils.RemoveReadyCondition(&pr)` again (but keep the
-  original `previousReady`).
+  finalizer: %w`, wrapped inside the helper and returned unchanged by Reconcile; no Get-retry loop).
+  Then, on success, call `utils.RemoveReadyCondition(&pr)` again **unconditionally** (also when the
+  finalizer was already present and no Update happened), discarding its return value so the original
+  `previousReady` is kept.
 - **B8** Terminal → `r.Delete(ctx, &pr)` (NotFound ignored; other errors `failed to delete
   PullRequest: %w`), return `ctrl.Result{}`, nil. No SCM call. Deletion then enters the
   terminating lane, which resolves the final SCM outcome. In particular `spec.state=closed` is never
@@ -233,15 +237,19 @@ func (t trailers) String() string
      emit `Warning` event reason `constants.PullRequestMergeFailedReason`, action
      `MergingPullRequest`, message `fmt.Sprintf(constants.PullRequestMergeFailedMessage, pr.Name,
      err)`; return `failed to merge pull request: <provider error>` (one prefix only).
-  3. On success `status.state = merged`, `status.mergedTargetSha = result.CommitSHA` (may be empty for
-     async providers; then the terminating Get recovers it). Return the periodic requeue result.
+  3. On success `status.state = merged`, `status.mergedTargetSha = result.CommitSHA`, assigned
+     unconditionally (may be empty for async providers; then the terminating Get recovers it). The
+     CEL rule `mergedTargetSha is immutable once set` is not at risk: a PR whose status is already
+     merged is Terminal and never reaches B14. Likewise B6.4 assigns `details.MergedTargetSHA`
+     unconditionally (only reached when status is not yet Finalized, i.e. no sha stored). Return the periodic requeue result.
      The merged status is persisted while the object still exists; deletion happens on the next
      reconcile (B8), triggered by the Terminal-transition predicate.
 - **B15** Else, if title/description is not synced (`!pullRequestSCMRelevantSpecSynced`) → **update**:
   `provider.Update(ctx, spec.title, spec.description, pr)` (error `failed to update pull request:
   %w`); on success `status.scmSyncedSpecDigest = digest(spec)` and emit `Normal` event reason
-  `constants.PullRequestUpdatedReason`, action `UpdatingPullRequest`, message `Pull Request <name>
-  updated`. Out-of-band title edits on the SCM are not detected (the digest tracks what was pushed).
+  `constants.PullRequestUpdatedReason`, action `UpdatingPullRequest`, message
+  `fmt.Sprintf("Pull Request %s updated", pr.Name)` (a literal format string; there is no message
+  constant). Out-of-band title edits on the SCM are not detected (the digest tracks what was pushed).
   A PR that is open with an unchanged spec therefore receives zero Update calls on periodic requeues.
 - **B16** Then, if `!labels.SetsEqual(spec.labels, status.appliedLabels)` → **labels**: `toAdd,
   toRemove := labels.Diff(spec.labels, status.appliedLabels)`; call `provider.RemoveLabels(ctx, pr,
@@ -276,10 +284,13 @@ func (t trailers) String() string
   (a) `predicate.GenerationChangedPredicate{}`;
   (b) `pullRequestDeletionFinalizerLengthChangedPredicate()`: Update events where the **new** object is
       Terminating and `len(old.finalizers) != len(new.finalizers)` (non-terminating finalizer changes
-      and terminating updates with an unchanged count → false);
+      and terminating updates with an unchanged count → false); uses only `client.Object` getters, no
+      type assertion;
   (c) `pullRequestStatusTransitionPredicate()`: Update events (both objects must be `*PullRequest`,
       else false) that are true when not-Terminating → Terminating, or not-Terminal → Terminal, or
       (new is Terminating and not-Finalized → Finalized); otherwise false.
+  Both (b) and (c) are `predicate.Funcs{UpdateFunc: ...}` with no other func set, so their Create,
+  Delete and Generic events return `true` (the `predicate.Funcs` default).
   Plus `WatchesRawSource(source.Channel(ch, &handler.EnqueueRequestForObject{}))` for the enqueue
   channel, and `controller.Options{MaxConcurrentReconciles, RateLimiter}`.
 - **B30** The enqueue function (created in SetupWithManager, buffered channel of 1024
@@ -303,7 +314,8 @@ func (t trailers) String() string
   → `gitea.NewGiteaPullRequestProvider(r.Client, *secret, spec.Gitea.Domain)`; `AzureDevOps` →
   `azuredevops.NewAzdoPullRequestProvider(r.Client, r.SettingsMgr, *secret, scmProvider,
   spec.AzureDevOps.Organization)`; `Fake` → `fake.NewFakePullRequestProvider(r.Client)`; none →
-  `unsupported SCM provider: <name>`. Factory errors are returned unwrapped.
+  `unsupported SCM provider: <name>` where `<name>` is `scmProvider.GetName()` (the resolved
+  ScmProvider/ClusterScmProvider object's name). Factory errors are returned unwrapped.
 
 ### Structural constraints (checked by parsing `pullrequest_controller.go`)
 
@@ -317,21 +329,34 @@ func (t trailers) String() string
 - **B32** `Reconcile` must not contain a `RequeueAfter` whose value mentions `Microsecond`.
 - **B33** A top-level function/method named `releaseFinalizer` MUST exist, and no assignment inside it
   may target `pr.Status.<field>`.
-- **B34** At most one persisted PullRequest change per reconcile (status write, Delete, or finalizer
-  removal), except that adding the finalizer (metadata Update) may accompany a status write.
+- **B34** Reconcile itself makes at most one explicit PullRequest write per reconcile (finalizer add
+  Update, Delete, or finalizer release Update), and it MUST NOT write status directly. Not counted: the
+  deferred status apply of B1, which [[internal.utils]] `HandleReconciliationResult` performs on every
+  reconcile whose Get succeeded — including after B5's finalizer release and B8's Delete (the object is
+  then terminating or already gone; a NotFound from that apply is ignored by the handler), and after
+  B7's finalizer add.
 
 ## Errors
 
 - **E1** Wrapping prefixes listed in B2–B16 and B26–B27 are normative where tests check them:
   `failed to merge pull request` (exactly once), `cannot close its SCM pull request` (E3).
 - **E2** Errors returned straight from provider calls inside create/update/merge/close helpers are not
-  wrapped again by the helper (the single wrap happens at the Reconcile call site).
+  wrapped again by the helper (the single wrap happens at the Reconcile call site:
+  `failed to create pull request: %w`, `failed to merge pull request: %w`,
+  `failed to update pull request: %w`, `failed to close pull request: %w`). Errors the helpers produce
+  themselves are wrapped by the helper and then again at the call site, e.g.
+  `failed to create pull request: failed to get pull request URL: <err>` and
+  `failed to merge pull request: failed to add trailer to commit message: <err>`. The label errors of
+  B16 are returned by Reconcile without a further wrap.
 - **E3** `pullRequestDeletionBlockedByMissingDependency(err)`: if `err` is a
   `*k8serrors.StatusError` whose `Status().Details` is non-nil with non-empty `Kind` and `Name`, return
   `this PullRequest cannot close its SCM pull request because <typeRef> "<name>" is missing - either
   restore that resource or remove the <PullRequestFinalizer> finalizer from this PullRequest and
   manually close the SCM pull request if it is not already closed`, where `<typeRef>` is
-  `<group>/<kind>` (or `<kind>` when group is empty), e.g. `promoter.argoproj.io/GitRepository`.
+  `<group>/<kind>` (or `<kind>` when group is empty) taken verbatim from `Status().Details`, and
+  `"<name>"` is `%q` of `Details.Name`. For NotFound errors from the API server `Details.Kind` is the
+  plural resource name, so the text reads e.g. `promoter.argoproj.io/gitrepositories "repo" is missing`
+  (secrets: `secrets "name"`). The error is found with `errors.As` (wrapped errors are unwrapped).
   Otherwise return `this PullRequest cannot close its SCM pull request because a required dependency
   was not found - either restore the missing resource or remove the <PullRequestFinalizer> finalizer
   from this PullRequest and manually close the SCM pull request if it is not already closed`. The
@@ -390,6 +415,26 @@ func (t trailers) String() string
   [[api.v1alpha1]]. Some of those tests run against `k8sClientDev`, a controller-free envtest.
 - The fake provider ([[internal.scms.fake]]) counts FindOpen/Update/label calls per PR UID; tests
   assert those counts, which is why B9, B15 and B16 must avoid redundant calls.
-- Test helpers defined in this unit's tests and used by other units' tests: `pullRequestResources`,
-  `triggerPRReconcile`, `setPullRequestRequeueDuration`, `watchPullRequestStatus`,
-  `retainPullRequest`, `expectReleasedAsMerged`, `pushEmptyCommit`, `getGitBranchSHA`.
+- Held-out test helpers used by other units' tests. They are defined in
+  `internal/controller/pullrequest_controller_test.go` and called by
+  `changetransferpolicy_controller_test.go`, `gitrepository_controller_test.go` and
+  `scmprovider_controller_test.go`; a rewriter of this unit who wants to compile or vet the package
+  before verification must provide stand-ins with exactly these signatures (imports:
+  `v1 "k8s.io/api/core/v1"`, `"k8s.io/apimachinery/pkg/types"`, `"time"`):
+  ```go
+  // Builds (does not create) a Secret, ScmProvider, GitRepository and open PullRequest, all named
+  // <name>-<random> in namespace "default"; seeds the repo on the test SCM server and pushes an empty
+  // commit to the development-next branch. Returns the generated name first.
+  func pullRequestResources(ctx context.Context, name string) (string, *v1.Secret, *promoterv1alpha1.ScmProvider, *promoterv1alpha1.GitRepository, *promoterv1alpha1.PullRequest)
+  // Eventually: Get key into pr and merge-patch spec.labels with an extra "trigger-reconcile" label
+  // (skipped when expectedUID is given and the live UID differs).
+  func triggerPRReconcile(ctx context.Context, key types.NamespacedName, pr *promoterv1alpha1.PullRequest, expectedUID ...types.UID)
+  // Sets the ControllerConfiguration's pullRequest.workQueue.requeueDuration to d and restores it
+  // in DeferCleanup.
+  func setPullRequestRequeueDuration(ctx context.Context, d time.Duration)
+  // Adds a test-only finalizer so the PR outlives the promoter's finalizer release; the returned func
+  // (also registered with DeferCleanup) removes it.
+  func retainPullRequest(ctx context.Context, key types.NamespacedName) (release func())
+  ```
+  `watchPullRequestStatus`, `expectReleasedAsMerged`, `pushEmptyCommit` and `getGitBranchSHA` are
+  used only by this unit's own tests.

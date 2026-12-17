@@ -86,7 +86,8 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
   This server-side-applies the CommitStatus **status** (sha, phase, id, conditions, observedGeneration) at the
   end of every reconcile and sets `Ready` (True on success; False/`ReconciliationError` on error). The reconciler
   only mutates `cs.Status` in memory.
-- **B2** Get the CommitStatus; not found → `(ctrl.Result{}, nil)`; other error → wrapped error.
+- **B2** Get the CommitStatus; not found → `(ctrl.Result{}, nil)`; other error →
+  `failed to get CommitStatus %q: %w` (req.Name).
   Then `previousReady = utils.RemoveReadyCondition(&cs)` and `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`
   (error returned as is).
 - **B3** If `spec.sha` or `spec.phase` is empty → return `(ctrl.Result{}, nil)` without touching the SCM
@@ -97,11 +98,15 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
   even when the referenced GitRepository does not exist.
 - **B6** Otherwise build the provider (B7) and call `provider.Set(ctx, &cs)`, ignoring the returned object; the
   provider has already updated `cs.Status` in place. Provider construction error, a nil provider (unsupported
-  provider type), or `Set` error → return a wrapped error (`failed to get CommitStatus provider: ...` /
-  `failed to set CommitStatus state for "<name>": ...`).
+  provider type), or `Set` error → return a wrapped error (`failed to get CommitStatus provider: %w` /
+  `failed to set CommitStatus state for %q: %w` with req.Name). For a nil provider with a nil error the
+  original still formats `failed to get CommitStatus provider: %w` with a nil cause (text ends in
+  `%!w(<nil>)`).
 - **B7** Provider selection: `scmProvider, secret := utils.GetScmProviderAndSecretFromRepositoryReference(ctx, r.Client, r.SettingsMgr, cs.Spec.RepositoryReference, &cs)`
   and `gitRepo := utils.GetGitRepositoryFromObjectKey(ctx, r.Client, {cs.Namespace, cs.Spec.RepositoryReference.Name})`
-  (errors wrapped). Then, by which field of `scmProvider.GetSpec()` is non-nil, in this order:
+  (errors wrapped `failed to get ScmProvider and secret for repo %q: %w` / `failed to get GitRepository for repo
+  %q: %w`, repository reference name). Both lookups happen before the switch. Then, by which field of
+  `scmProvider.GetSpec()` is non-nil, in this order:
 
   | ScmProvider spec field | constructor |
   |---|---|
@@ -116,12 +121,22 @@ func (r *CommitStatusReconciler) SetupWithManager(ctx context.Context, mgr ctrl.
   | none | nil provider → error (B6) |
 
   Check each constructor's exact signature in its package; the table gives argument meaning and order.
+  Constructor errors are wrapped as `failed to get <GitHub|GitLab|Forgejo|Gitea|Bitbucket DataCenter> provider for
+  domain %q with secret %q: %w`, `failed to get Bitbucket Cloud provider with secret %q: %w`,
+  `failed to get Azure DevOps provider for organization %q with secret %q: %w` (wording free; not tested); the Fake
+  constructor's error is returned unwrapped. The GitHub row dereferences `gitRepo.Spec.GitHub` without a nil
+  check: a GitHub ScmProvider with a GitRepository that lacks `spec.github` panics (recovered by B1's handler into
+  `Reconciliation failed: panic in reconciliation: ...`). A rewrite MAY return an error instead; tests do not
+  cover it.
 - **B8** After B5/B6, trigger ChangeTransferPolicy reconciles: list `ChangeTransferPolicy` objects (all namespaces,
   via the manager cache) with field selectors `.status.active.hydrated.sha` = oldSha, `.status.active.hydrated.sha` =
   spec.sha, `.status.proposed.hydrated.sha` = oldSha, `.status.proposed.hydrated.sha` = spec.sha (the indexes are
-  registered by [[internal.controller--changetransferpolicy]]); merge the four lists de-duplicated
-  (`utils.UpsertChangeTransferPolicyList`) and, if `r.EnqueueCTP != nil`, call `r.EnqueueCTP(ctp.Namespace, ctp.Name)`
-  for each. List errors → wrapped error. Finally emit a `Normal` event on the CommitStatus with reason
+  registered by [[internal.controller--changetransferpolicy]]); `oldSha` is used as is even when empty (the
+  "old sha" lists then match CTPs whose recorded hydrated sha is empty — no special case); merge the four lists
+  de-duplicated (`utils.UpsertChangeTransferPolicyList`) and, if `r.EnqueueCTP != nil`, call
+  `r.EnqueueCTP(ctp.Namespace, ctp.Name)` for each. List errors → `failed to list ChangeTransferPolicy with old sha
+  %q: %w` / `... with new sha %q: %w`, wrapped again by Reconcile as
+  `failed to trigger reconcile of ChangeTransferPolicy via CommitStatus: %w`. Finally emit a `Normal` event on the CommitStatus with reason
   `constants.CommitStatusSetReason` (`CommitStatusSet`), action `SettingCommitStatus`, message
   `Commit status <cs.Name> set to <spec.phase> for hash <spec.sha>`; return `(ctrl.Result{}, nil)` (no periodic requeue).
 - **B9** `SetupWithManager`: rate limiter and max concurrency from

@@ -83,6 +83,9 @@ func Resolve(ctx context.Context, c client.Client, mapper meta.RESTMapper, ps *p
 ## Errors
 
 - **E1** Not found: `PromotionStrategy "<ps>" references <group>/<kind> "<name>" via orderCommitStatusRef, but it was not found`.
+  E1 is a fresh error (`fmt.Errorf` without `%w`): the NotFound cause is not wrapped, so
+  `apierrors.IsNotFound` on it is false. `<group>`/`<kind>` are `ref.Group`/`ref.Kind` as written in the
+  ref (empty group prints as `/<kind>`).
 - **E2** Tests match `empty spec.key`, `promotionStrategyRef.name is "other"` and
   `promotionStrategyRef.name is ""` by substring; all wrapping uses `%w`.
 

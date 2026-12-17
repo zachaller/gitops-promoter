@@ -163,8 +163,9 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 
 ### Reconcile
 
-- **B1** Register first a deferred call (a closure is fine) to
-  `utils.HandleReconciliationResult(ctx, startTime, &wrcs, r.Client, r.Recorder,
+- **B1** Register first, as a direct `defer` statement (NOT wrapped in a closure: the function calls
+  `recover()` itself, see [[internal.utils#B21]], and `recover()` only works when it is the deferred
+  function), `defer utils.HandleReconciliationResult(ctx, startTime, &wrcs, r.Client, r.Recorder,
   constants.WebRequestCommitStatusControllerFieldOwner, &result, &err, &previousReady)`. It persists the
   whole in-memory status (engine-written fields + conditions) via SSA and sets `Ready`:
   True/`Reconciliation successful`, or False with message `Reconciliation failed: <err>`. Never write
@@ -215,7 +216,8 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 ### HTTP execution
 
 - **B13** `Execute` calls `makeHTTPRequest`. On error it MUST emit a Warning event on the WRCS with
-  reason `WebRequestFailed`, action `MakingHTTPRequest`, message
+  reason `WebRequestFailed`, action `MakingHTTPRequest` (a string literal; there is no constant for the
+  action), message
   `fmt.Sprintf("HTTP request for commit status %q failed: %v", wrcs.Spec.Key, err)` (constants
   `WebRequestFailedReason` / `WebRequestFailedMessage`), on every failure (not transition-gated), and
   return `failed to make HTTP request: %w`. On success it returns the response.
@@ -228,10 +230,16 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   where body is `strings.NewReader(rendered.Body)` only when `spec.httpRequest.bodyTemplate != ""`, else
   nil. Set every rendered header with `req.Header.Set`.
 - **B17** Client choice: start from `r.httpClient` (never reassign the shared field — reconciles run
-  concurrently); when `authentication != nil`, call `applyAuthentication`; a non-nil returned client
-  replaces it for this request. When SCM auth is used, wrap the chosen client with
-  `clientWithSCMRedirectPolicy(client, allowedHost)`. Timeout: `spec.httpRequest.timeout` or 30 s when
-  zero, applied via `context.WithTimeout` on the request.
+  concurrently); when `authentication != nil`, call `applyAuthentication` (error →
+  `failed to apply authentication: %w`); a non-nil returned client replaces it for this request. When SCM
+  auth is used, wrap the chosen client with `clientWithSCMRedirectPolicy(client, allowedHost)`. Timeout:
+  `spec.httpRequest.timeout` or 30 s when zero, applied via `context.WithTimeout(ctx, timeout)` and
+  `req = req.WithContext(reqCtx)` **after** authentication was applied and the client chosen (so an
+  OAuth2 token fetch inside `applyAuthentication` runs under the reconcile ctx, not the timeout ctx).
+  Order inside `makeHTTPRequest`: render (B14) → SCM host check (B15) → `NewRequestWithContext(ctx, ...)`
+  and headers (B16) → authentication → redirect wrapper → timeout ctx → `Do` (B18).
+  - **B17.1** `r.httpClient` is set by `SetupWithManager` (B12); tests that construct the reconciler
+    directly set it themselves. A nil `r.httpClient` is not handled (no fallback client).
 - **B18** `Do` error → `HTTP request failed: %w`; nil response → error. Read the whole body (error
   wrapped). Record `metrics.RecordWebRequestCommitStatusHTTPRequest(wrcs, resp.StatusCode, elapsed)`
   where elapsed spans `Do` through body read (only for completed round-trips). Parse the body with
@@ -252,8 +260,13 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
     `httpauth.ApplySCMAuth(ctx, provider, *secret, req, gitRepo)` (for the Fake provider this adds no
     `Authorization`/`Private-Token` header — tested).
   - none set → nil, nil. Errors are wrapped (wording free).
+  - `secretRef` is a `*corev1.LocalObjectReference` that the CRD marks required (no `omitempty`); the
+    original dereferences `secretRef.Name` without a nil check. A rewrite MAY return an error for a nil
+    `secretRef` instead; tests never create one.
 - **B26** `getAuthSecret` Gets the Secret (`failed to get secret %q: %w`) and returns it only when its
-  label `promoter.argoproj.io/webrequestcommitstatus-access` equals `allowed`; otherwise it returns
+  label `promoter.argoproj.io/webrequestcommitstatus-access` equals `allowed` (use the existing
+  [[api.v1alpha1]] constants `promoterv1alpha1.WebRequestCommitStatusAccessLabel` and
+  `promoterv1alpha1.AccessAllowed` (type `promoterv1alpha1.Access`); do not declare local copies); otherwise it returns
   `secret %q is not opted in for WebRequestCommitStatus authentication: label it promoter.argoproj.io/webrequestcommitstatus-access="allowed"`
   before reading any data. (Tested: an unlabeled bearer Secret gives `Ready=False` whose message
   contains the label key and no `status.environments`; after labeling and a spec bump the request
@@ -277,18 +290,23 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   | AzureDevOps | `Domain` or `dev.azure.com` |
   | Fake | `Domain` |
   | none | `""` |
-- **B21** `checkHostAllowed(allowed, u)`: empty `u.Host` → error `URL %q has no host` (redacted URL).
-  `hostMatches(allowed, lower(u.Host), lower(u.Hostname()))`: if the configured entry has a port,
-  compare `lower(configured)` with the full request `host:port`; otherwise compare
-  `lower(configured hostname)` with the request hostname (any port allowed). Mismatch → error
-  `URL host %q is not allowed for the configured SCM provider; permitted host: %q`.
+- **B21** `checkHostAllowed(allowed, u)`: empty `u.Host` → error `URL %q has no host` (`u.Redacted()`).
+  `hostMatches(allowed, lower(u.Host), lower(u.Hostname()))`: the configured entry "has a port" when
+  `(&url.URL{Host: configured}).Port() != ""` (so `[::1]:8443` has one, a bare IPv6 literal does not);
+  if it has a port, compare `lower(configured)` with the full request `lower(u.Host)`; otherwise compare
+  `lower((&url.URL{Host: configured}).Hostname())` with the request hostname (any port allowed).
+  Mismatch → error `URL host %q is not allowed for the configured SCM provider; permitted host: %q`
+  where the first `%q` is the lowercased request hostname `lower(u.Hostname())` (no port) and the
+  second is `allowed` as configured (not lowercased).
 - **B22** `clientWithSCMRedirectPolicy(base, allowed)` returns a shallow copy of `*base` (same Timeout,
   Transport, Jar) with `CheckRedirect` set; `base.CheckRedirect` MUST stay nil/unchanged. For each
-  redirect: `len(via) >= maxSCMRedirects` → `stopped after 10 redirects`; target fails
-  `checkHostAllowed` → `refusing to follow redirect to %q with SCM credentials: %w`; previous hop scheme
-  `https` and target scheme not `https` (case-insensitive) →
-  `refusing to follow redirect to %q with SCM credentials: scheme downgrade from https to <scheme>`;
-  else follow. Refused hosts MUST never receive a request.
+  redirect, checked in this order: `len(via) >= maxSCMRedirects` → `stopped after 10 redirects`
+  (`fmt.Errorf("stopped after %d redirects", maxSCMRedirects)`); target fails `checkHostAllowed` →
+  `refusing to follow redirect to %q with SCM credentials: %w`; previous hop (`via[len(via)-1].URL`)
+  scheme `https` and target scheme not `https` (case-insensitive) →
+  `refusing to follow redirect to %q with SCM credentials: scheme downgrade from https to <scheme>`
+  (`<scheme>` = target `URL.Scheme` as written); else follow. Every `%q` here is the target
+  `req.URL.Redacted()` (full URL, password redacted). Refused hosts MUST never receive a request.
 
 ### Child CommitStatus
 
@@ -302,7 +320,7 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
   - spec: `repositoryReference.name = repositoryRefName`, `name = wrcs.Spec.Key + "/" + branch`,
     `description` = `utils.RenderStringTemplate(spec.descriptionTemplate, td)` when the template is
     non-empty else `""`, `phase`, `sha`; `publishTo = *spec.publishTo` only when non-nil (explicit empty
-    list preserved); `url` = rendered `spec.urlTemplate` only when that template is non-empty.
+    list preserved; a non-nil pointer to a nil slice is passed through unchanged); `url` = rendered `spec.urlTemplate` only when that template is non-empty.
   Render errors → returned (wrapped). Returns the applied object.
 
 ## Errors
@@ -363,5 +381,10 @@ func (r *WebRequestCommitStatusReconciler) validateURLHostAgainstScmProvider(
 ## Notes
 
 - Test fixtures `testdata/WebRequestCommitStatus*.yaml` strict-unmarshal is [[api.v1alpha1]].
+- Original behaviour: the original wraps `utils.HandleReconciliationResult` in a deferred closure
+  (`defer func() { utils.HandleReconciliationResult(...) }()`). Because `recover()` inside it is then not
+  called directly by the deferred function, it returns nil and panic recovery is silently disabled for
+  this controller (controller-runtime still recovers the panic, but no `Ready=False`/event is written).
+  Tests do not observe this. B1 requires the direct `defer`, which restores the intended recovery.
 - The webrequest simulator (`webrequestsimulator/`) reuses [[internal.webrequest]] with its own executor
   and emitter; it does not import this file.

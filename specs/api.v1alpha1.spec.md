@@ -67,7 +67,9 @@ tag (including `omitempty` vs `omitzero` vs none, and `,inline`), `patchStrategy
 struct tags, every marker comment, and every doc comment on types and fields (doc comments become the
 `description` of CRD and OpenAPI schema properties). Only function bodies are omitted; their behavior
 is in the Behavior section. File split is shown with `// file:` headers and is recommended but free.
-The `/* Copyright ... Apache License 2.0 */` header present in some files is omitted here.
+The `/* Copyright ... Apache License 2.0 */` header present in some files is omitted here; it is not
+normative (the original has it in every non-test file except `common_types.go`, `constants.go`,
+`ordercommitstatusref.go` and `scm_call_scope.go`).
 
 ### A1. Package documentation and package-level markers (`doc.go`)
 
@@ -5011,3 +5013,7 @@ func init()
 - Some comments say "EDIT THIS FILE! THIS IS SCAFFOLDING FOR YOU TO OWN!"; they are kubebuilder
   scaffolding leftovers. They are copied like every other comment so generated output does not drift.
 - The deprecated `CommitStatusKey()` helpers are tracked for removal in v1.0 (#1465).
+- Original behaviour: two markers read `+kubebuilder:object:root:false` (colon instead of `=`, in
+  `clusterscmprovider_types.go` and `scmprovider_types.go`). controller-gen ignores them; copy them as is.
+- Original behaviour: `DependentsSuccessfulCommitStatus` and its List use `omitzero` (not `omitempty`) on
+  `metadata` and `status`, unlike every other kind. Keep the tags; they only affect JSON encoding of zero values.

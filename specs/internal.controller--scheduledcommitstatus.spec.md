@@ -105,10 +105,18 @@ Reconcile
 - **B1** Defer `utils.HandleReconciliationResult(ctx, startTime, &scs, r.Client, r.Recorder, constants.ScheduledCommitStatusControllerFieldOwner, &result, &err, &previousReady)`
   (writes the whole status by SSA at the end of every reconcile; `Ready=False` with message
   `Reconciliation failed: <err>` on error). The reconciler never writes status itself.
-- **B2** Get the SCS; not found → `(ctrl.Result{}, nil)`; other error → wrapped. Then
+- **B2** Get the SCS; not found → `(ctrl.Result{}, nil)`; other error → `failed to get ScheduledCommitStatus %q: %w`
+  (req.Name). Then
   `previousReady = utils.RemoveReadyCondition(&scs)` and `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`.
-- **B3** Get the PromotionStrategy `spec.promotionStrategyRef.name` (SCS namespace); missing or failing → wrapped
-  error (Ready becomes False).
+- **B3** Get the PromotionStrategy `spec.promotionStrategyRef.name` (SCS namespace); NotFound →
+  `referenced PromotionStrategy %q not found: %w`, other errors → `failed to get PromotionStrategy %q: %w` (Ready
+  becomes False). `ensureControllerInstanceIDStable`'s error (B2) is returned unwrapped.
+- **B3a** Steps B4–B9 run inside `processEnvironments`; Reconcile wraps any error it returns as
+  `failed to process environments: %w`. So the B4 branch error reaches the Ready message as
+  `Reconciliation failed: failed to process environments: branches not found in PromotionStrategy ...`, B7's as
+  `... failed to process environments: failed to evaluate windows for environment "<branch>": ...`, and a B9 upsert
+  error as `... failed to process environments: failed to upsert CommitStatus for environment "<branch>": ...`.
+  The B10 cleanup error is wrapped `failed to cleanup orphaned CommitStatus resources: %w`.
 - **B4** Branch validation: every `spec.environments[].branch` MUST appear in `ps.Spec.Environments[].Branch`. Otherwise
   return an error `branches not found in PromotionStrategy "<ps name>": <b1>, <b2>` (missing branches in spec order,
   joined with `, `), before touching status; the Ready message therefore contains the missing branch names.
@@ -158,7 +166,8 @@ Window evaluation (pure)
   track the active exclusion with the **latest end** (first one wins ties). If not active and `sched.Next(localNow)` is
   non-zero, add a next-transition candidate `{time: that start, exclude: cron}`.
   If any exclusion is active → return `Phase: pending`, `Message: Promotion blocked by exclusion window (cron: <cron>)`,
-  `Active = Next = &windowInfo{Exclude: cron, Transition: &latestEnd}` (Allow empty). Allow windows are not evaluated.
+  `Active` and `Next` both set to `&windowInfo{Exclude: cron, Transition: &latestEnd}` (Allow empty; two separate
+  structs with equal content in the original — sharing one pointer is not observable). Allow windows are not evaluated.
 - **B16** No allow windows (exclusion-only mode) → `Phase: success`, `Message: Promotion allowed (no active exclusion)`,
   `Active: nil`, `Next` = earliest exclusion candidate as `&windowInfo{Exclude: cron, Transition: &t}` or nil.
 - **B17** Allow windows, in order: same validation as B15 with `allow` in the messages
@@ -171,6 +180,14 @@ Window evaluation (pure)
     active-allow ends) as `&windowInfo{Allow, Exclude, Transition}` copied from the candidate.
   - None active → `Phase: pending`, `Message: Promotion blocked (outside all allow windows)`, `Active: nil`; add the
     nearest next allow start (if any) as candidate `{allow: cron}`; `Next` = earliest candidate or nil.
+  - When at least one allow window is active, the next starts of the *inactive* allow windows are NOT candidates
+    (only exclusion starts and active-allow ends compete for `Next`).
+- **B19** Timezones: each window is evaluated in `time.LoadLocation(window.timezone, or defaultTimezone when empty)`;
+  when both are empty `time.LoadLocation("")` yields UTC. Validation order per window is duration, then cron parse,
+  then timezone (as in B15/B17); the `<d>` in the duration message is `time.Duration.String()` (e.g. `0s`, `-1h0m0s`).
+  Returned `Transition` times are in the window's own location; B8 converts them to UTC for the status.
+  `minutes(duration)` in B14 is `int(duration.Minutes())` (truncated). Steps stop as soon as the next occurrence does
+  not lie strictly after the current one.
 - **B18** *Earliest candidate*: smallest time; on ties the earlier-added candidate wins. Candidates are added in the
   order: exclusion candidates (exclude order), then allow candidates (allow order), then the nearest allow start.
 
@@ -207,7 +224,7 @@ All times UTC, default timezone `UTC` unless stated. 2026-07-06 is a Monday.
 | **EX8** | Mon 09:00 | `0 9 * * 1` 1h | – | success | `0 9 * * 1` | | exact start is inside |
 | **EX9** | Mon 10:30 | `* * * * *` 2h | – | success | `* * * * *` | | Next.Transition = Mon 12:30 |
 | **EX10** | Mon 14:00 | `0 9 * * 1-5` 8h tz `America/New_York` | – (default tz `Europe/London`) | success | `0 9 * * 1-5` | | per-window tz wins |
-| **EX11** | Mon 10:00 | `0 11 * * 1-5` 6h | – (default tz `Europe/Paris`) | success | | | 12:00 Paris |
+| **EX11** | Mon 10:00 | `0 11 * * 1-5` 6h | – (default tz `Europe/Paris`) | success | `0 11 * * 1-5` | | 12:00 Paris (CEST), inside 11:00–17:00 |
 | **EX12** | Mon 07:00 | merge(`0 6 * * 1-5` 2h, `0 9 * * 1-5` 8h) | – | success | `0 6 * * 1-5` | | |
 | **EX13** | Fri 2026-12-25 10:00 | `0 9 * * 1-5` 8h | `0 0 25 12 *` 48h | pending | | `0 0 25 12 *` | |
 | **EX14** | Sun 2026-07-05 12:00 | `0 0 * * *` 24h | `0 0 * * 0` 24h | pending | | `0 0 * * 0` | |

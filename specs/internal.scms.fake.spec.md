@@ -184,6 +184,8 @@ func (pr *PullRequest) runGitCmd(ctx context.Context, gitPath string, args ...st
   `"<sha>\t<ref>"` lines. Either ref missing → true. Equal SHAs → false. Otherwise in a new temp dir:
   `git init --bare .`, `git fetch --filter=blob:none <url> +refs/heads/<base>:refs/base +refs/heads/<head>:refs/head`,
   `git rev-list --count refs/base..refs/head`; true iff the trimmed count is not `"0"`. Temp dir removed.
+  The ls-remote runs with `dir = ""` (the process working directory). Every `runGitCmd` error is
+  returned unwrapped; a temp-dir failure → `failed to create temp dir: %w` (no panic, unlike B11).
 - **B7** `Update`: increments `update` (B4) and returns nil. It changes nothing and does no I/O.
 - **B8** `Close`: `Status.ID == ""` → error `cannot close pull request: status.id is empty` (before any
   lookup). Resolve GitRepository; under the write lock, missing key (or nil map) → error
@@ -200,7 +202,8 @@ func (pr *PullRequest) runGitCmd(ctx context.Context, gitPath string, args ...st
   is never set. `hideFromFindOpen` does not affect `Get`.
 - **B11** `Merge` (performs a real merge):
   1. `Status.ID == ""` → error `pull request ID is empty, cannot merge`;
-  2. create a temp dir (`os.MkdirTemp("", "*")`; failure panics), removed at the end;
+  2. create a temp dir (`os.MkdirTemp("", "*")`; failure panics with the string
+     `could not make temp dir for repo server`), removed at the end;
   3. resolve the GitRepository (B3);
   4. in the temp dir run, failing on the first error (errors returned as produced by `runGitCmd`
      unless a prefix is given):
@@ -227,7 +230,8 @@ func (pr *PullRequest) runGitCmd(ctx context.Context, gitPath string, args ...st
   environment set to ONLY `GIT_TERMINAL_PROMPT=0`; stdout and stderr captured separately. On failure:
   if stderr contains `already exists and is not an empty directory` or stdout contains
   `nothing to commit, working tree clean` → return stdout and nil; else error
-  `failed to run git command: <stderr>`. Success → stdout.
+  `failed to run git command: <stderr>` (stderr inserted with `%s`, nothing wrapped). A `cmd.Start`
+  failure → `failed to start git command: %w`. Success → the full untrimmed stdout (callers trim).
 - **B13** `sendWebhook`: POST to `http://localhost:<constants.WebhookReceiverPort + GinkgoParallelProcess()>/`
   (port 3333+N) with body `{"before":"<beforeSha>","pusher":{"name":"fake-scm"},"ref":"refs/heads/<TargetBranch>"}`
   (JSON of a map), headers `Content-Type: application/json`, `X-Github-Event: push`,
@@ -250,8 +254,10 @@ func (pr *PullRequest) runGitCmd(ctx context.Context, gitPath string, args ...st
 - **B18** `MarkMergedExternally(sha)`: same lookup/errors as B17; replace the entry with
   `{id, state: PullRequestMerged, createdAt, labels, mergedTargetSha: sha}`. No git operation.
 - **B19** `DeletePullRequest`: resolve GitRepository; nil map → nil; delete the key (missing key is fine).
-- **B20** `SetScmLabels(ctx, k8sClient, pr, labels)`: resolve GitRepository with the given client; nil
-  map or missing key → error `pull request not found`; else set the entry's labels to a copy of `labels`
+- **B20** `SetScmLabels(ctx, k8sClient, pr, labels)`: resolve GitRepository with the given client (error →
+  `failed to get GitRepository: %w`), key per the map key (Concepts) computed before taking the write
+  lock, then under the write lock: nil
+  map or missing key → error `pull request not found`; else set the entry's labels to `slices.Clone(labels)`
   (no call counted).
 - **B21** `GetAppliedLabels`: resolve GitRepository; nil map or missing key → `(nil, nil)`; else a copy
   of the entry's labels.

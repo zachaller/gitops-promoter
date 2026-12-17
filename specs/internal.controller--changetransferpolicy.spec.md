@@ -259,8 +259,10 @@ RBAC markers (verbatim, on the reconciler):
   `status.proposed` with `spec.proposedCommitStatuses`. For each selector, in spec order:
   - List `CommitStatus` across all namespaces (no namespace option) with label
     `promoterv1alpha1.CommitStatusLabel = KubeSafeLabel(key)` and field selector
-    `.spec.sha = <that branch's hydrated sha>`. The field index is registered by the CommitStatus
-    controller.
+    `.spec.sha = <that branch's hydrated sha>`. The `.spec.sha` field index on `CommitStatus` is
+    registered by the PromotionStrategy controller's `SetupWithManager`
+    ([[internal.controller--promotionstrategy#B13]]), not by this unit or the CommitStatus controller;
+    this unit only uses it.
   - With exactly one match, use `{Key, Phase: cs.Spec.Phase, Url: cs.Spec.Url, Description: cs.Spec.Description}`,
     where an empty spec phase becomes `pending`. The phase is read from **spec**, not status.
   - With more than one match, use `{Key, Phase: "pending"}` and remember
@@ -272,7 +274,9 @@ RBAC markers (verbatim, on the reconciler):
     Warning `constants.TooManyMatchingShaReason`, action `EvaluatingPromotion`, with message
     `constants.TooManyMatchingShaActiveMessage` / `TooManyMatchingShaProposedMessage`, and wraps the error
     as `"failed to set active commit status state: %w"` / `"failed to set proposed commit status state: %w"`.
-  - Any other List error is wrapped as `"failed to list CommitStatuses for key %q and SHA %q: %w"`.
+  - Any other List error is wrapped as `"failed to list CommitStatuses for key %q and SHA %q: %w"` and
+    returned at once; the branch's `CommitStatuses` slice is then left as it was (not replaced, not
+    truncated), and the caller returns the error without the TooManyMatchingSha event.
 - **B14** Finally call `setPullRequestState` (B15), with error `"failed to set pull request status state: %w"`.
 - **B15** `setPullRequestState`:
   - List the CTP's PRs.
@@ -282,7 +286,9 @@ RBAC markers (verbatim, on the reconciler):
     controller has not reconciled yet), set `status.pullRequest = nil`. Never set an all-empty struct,
     for the same SSA null reason as B11.
   - Otherwise allocate `status.pullRequest` if it is nil and copy `ID`, `State`, `PRCreationTime`, `Url`
-    and `MergedTargetSha` from the PR status.
+    and `MergedTargetSha` from the PR status. No other field is touched (`PRMergeTime` and any field
+    already in `status.pullRequest` keep their values; there is no `externallyMergedOrClosed` field to
+    copy). List error → `"failed to list PullRequests for ChangeTransferPolicy %q status update: %w"`.
   - If that PR has a deletion timestamp and still carries the CTP finalizer on PR, call
     `r.enqueueFunc(ns, name)` when it is non-nil. This makes the CTP reconcile again after the status
     is persisted, so B30 can release the finalizer.
@@ -341,7 +347,8 @@ RBAC markers (verbatim, on the reconciler):
     is `"failed to parse trailers from PullRequest commit message: %w"`. Return nil when there are no
     trailers or when `MergedTargetSha` is empty.
   - If `TrailerPullRequestMergeTime` is absent, set it to the merge commit's
-    `GetShaMetadataFromGit(...).CommitTime` formatted RFC3339. The error is
+    `GetShaMetadataFromGit(...).CommitTime.Format(time.RFC3339)` (no `.UTC()` conversion: the
+    time's own location is kept). The error is
     `"failed to get commit time for merge commit %q: %w"`.
   - Reconcile with the merge commit. Read the dry SHA with
     `GetShaMetadataFromFile(mergedTargetSha, activePath)`:
@@ -386,8 +393,9 @@ RBAC markers (verbatim, on the reconciler):
      wrapped as `"failed to get PromotionStrategy for template: %w"`. With no such owner it is nil.
      Get the template with `SettingsMgr.GetPullRequestControllersTemplate(ctx)`, with error
      `"failed to get pull request template from settings: %w"`. Render title, description and commit
-     message (B57) with data `{"ChangeTransferPolicy": ctp, "PromotionStrategy": ps}`. The rendered
-     commit message has trailing `"\n"` trimmed.
+     message (B57) with data `{"ChangeTransferPolicy": ctp, "PromotionStrategy": ps}`; the
+     `PromotionStrategy` key is always present, holding a nil `*PromotionStrategy` when there is no
+     owner (templates see it as false). The rendered commit message has trailing `"\n"` trimmed.
   5. Get the existing PR `ns/prName`. A non-NotFound error is `"failed to get existing PullRequest: %w"`.
      If it exists and its status state is `merged`, `closed` or `mergedOrClosed`, or it has a deletion
      timestamp, return the existing PR at once. Do not apply anything and do not use `r.Recorder`;
@@ -396,7 +404,8 @@ RBAC markers (verbatim, on the reconciler):
   6. Commit message:
      - New PR: the rendered message.
      - Existing PR: `assembleCommitMessageWithTrailers(rendered, t)` with these trailers:
-       - `TrailerPullRequestID` = existing `status.id`;
+       - `TrailerPullRequestID` = existing `status.id` (written even when empty; every trailer below
+         is set unconditionally, so empty values render as `<key>: ` lines);
        - `TrailerPullRequestSourceBranch` = proposedBranch;
        - `TrailerPullRequestTargetBranch` = activeBranch;
        - `TrailerPullRequestCreationTime` = existing `status.prCreationTime` (RFC3339);
@@ -465,8 +474,10 @@ RBAC markers (verbatim, on the reconciler):
     field is omitted;
   - spec: `repositoryReference.name`, `title`, `targetBranch`, `sourceBranch`, `mergeSha`, and `state`
     (the override when non-nil); `description` only when non-empty; `commit.message` only when
-    non-empty; `labels` = `pr.Spec.Labels` when non-empty, an explicit empty list when the slice is
-    non-nil but empty, and omitted when nil.
+    non-empty; `labels` = `pr.Spec.Labels` when non-empty; when the slice is non-nil but empty the
+    original assigns `[]string{}` to the apply configuration's `Labels`, but that field is tagged
+    `json:"labels,omitempty"`, so it serializes exactly like nil (field omitted). Nil and empty are
+    therefore indistinguishable on the wire.
 
 ### History object and CTP deletion
 
@@ -492,7 +503,7 @@ RBAC markers (verbatim, on the reconciler):
   - Any cleanup error is returned as `false` with
     `"failed to clean up PullRequest finalizers for deleted ChangeTransferPolicy: %w"`.
   - Then remove the finalizer and call `r.Update`, with error `"failed to remove finalizer: %w"`.
-    Return `true`.
+    Return `true` (also together with that error when the Update fails).
 
 ### Restore gate (RestoreActiveCommit)
 
@@ -535,7 +546,11 @@ RBAC markers (verbatim, on the reconciler):
 - **B51** Adopt a git-written restore:
   - Do nothing if the tip is empty or the policy already has a RestoreActiveCommit.
   - Otherwise call LoadHistoryNotes and RestoreBlockState on the tip (same errors as B47).
-  - When `IsRestore && !Unblocked && RestoredFrom != ""` and the PromotionStrategy owner exists, Create
+  - When `IsRestore && !Unblocked && RestoredFrom != ""`, look up the PromotionStrategy owner exactly as
+    in B33 step 4 (`getPromotionStrategy`): any Get error, NotFound included, is returned as is with that
+    helper's `"failed to get PromotionStrategy %q in namespace %q: %w"` (Reconcile then adds
+    `failed to adopt restore tip as RestoreActiveCommit: `); no controller owner reference → do nothing. When the PS
+    was found, Create
     a RestoreActiveCommit with:
     - name `utils.KubeSafeUniqueName(ctp.Name + "-restore-" + restoredFrom)` in `ctp.Namespace`;
     - labels PS (ps.Name), CTP and Environment (KubeSafeLabel, instance-ID stamped);
@@ -563,6 +578,10 @@ RBAC markers (verbatim, on the reconciler):
   - Otherwise apply `pullRequestApplyOwnedByChangeTransferPolicy(pr, &merged, true)`, with error
     `"failed to apply PR %q state to merged: %w"`. Emit Normal `PullRequestMergedReason`, action
     `MergingPullRequest`, with `PullRequestMergedMessage` (name), and return the PR.
+  - The PR re-applied here is the one returned by the List, i.e. the informer-cache copy, with its
+    labels, owner references, title, description, commit message and mergeSha. The signature MUST stay
+    `mergePullRequests(ctx, ctp, gate)`. See Notes about cache staleness.
+  - `*spec.autoMerge` is dereferenced without a nil check (the CRD defaults it to `true`).
   - The PullRequest controller then merges on the SCM and deletes the PR. B15 and B30 then carry the
     merged state into `status.pullRequest`.
 - **B55** Ours-merge for conflicts:
@@ -678,6 +697,38 @@ RBAC markers (verbatim, on the reconciler):
 - The shipped default PR template (title ``Promote <short dry> to `<branch>` ``, and a description
   with optional sections) comes from the ControllerConfiguration that tests load. It is not part of
   this unit.
+- Original behaviour: `mergePullRequests` (B53) re-applies the PR object from the cached List. When the
+  informer cache has not yet seen the B33 apply made earlier in the same reconcile, that apply sends
+  the older spec (commit message/trailers, mergeSha) back with ForceOwnership. Tests do not observe
+  this. A rewrite MAY prefer the object returned by B33 when its name matches, as long as the
+  `mergePullRequests(ctx, ctp, gate)` signature is unchanged (e.g. by keeping the applied PR in a
+  local and checking it inside Reconcile before the call).
+- Original behaviour: `r.Recorder` is used without a nil check. Tests construct the reconciler with
+  a nil Recorder only for B33's early-return path (step 5), which emits nothing. A nil-safe wrapper is
+  allowed.
+- Held-out test helpers used by other units' tests. They are defined in
+  `internal/controller/changetransferpolicy_controller_test.go` (held out with this unit) and called
+  by `suite_test.go` and the tests of the ArgoCD, DependentsSuccessful, Git, Timed and WebRequest
+  commit-status, PullRequest, PromotionStrategy and RestoreActiveCommit units. A rewriter of this unit
+  who wants to compile or vet the package before verification must provide stand-ins with exactly
+  these signatures (imports: `v1 "k8s.io/api/core/v1"`, gomega dot-import):
+  ```go
+  // Asserts found is true via g (no-op when the suite runs with faults injected: faultsInjected).
+  func expectEventEmitted(g Gomega, found bool)
+  // Reports whether eventList has an event with InvolvedObject.Name == involvedName and Reason == reason.
+  func hasEventWithReason(eventList v1.EventList, involvedName, reason string) bool
+  // Same, and the event message contains messageSubstring ("" matches any message).
+  func hasEventWithReasonAndMessage(eventList v1.EventList, involvedName, reason, messageSubstring string) bool
+  // Builds (does not create) a GitRepository, Secret, ScmProvider, CommitStatus and CTP all named
+  // <name>-<random> in namespace (repo seeded on the test SCM server). Returns the generated name first.
+  func changeTransferPolicyResources(ctx context.Context, name, namespace string) (string, *v1.Secret, *promoterv1alpha1.ScmProvider, *promoterv1alpha1.GitRepository, *promoterv1alpha1.CommitStatus, *promoterv1alpha1.ChangeTransferPolicy)
+  // Best-effort: deletes every RestoreActiveCommit in namespace whose changeTransferPolicyNameForRevert == ctpName.
+  func deleteRestoreActiveCommitsForPolicy(ctx context.Context, ctpName, namespace string)
+  // Fetches git.PromoterHistoryNotesRef into the clone at gitPath and returns the JSON note on sha.
+  func fetchPromotionHistoryNote(ctx context.Context, gitPath, sha string) (map[string][]string, error)
+
+  const healthCheckCSKey = "health-check" // also used by promotionstrategy_controller_test.go
+  ```
 - The CTPH unit tests in `changetransferpolicy_controller_test.go` call `buildHistoryEntry`,
   `calculateHistory`, `decodeTrailerDescription`, `getCommitStatusKeysFromTrailers` and
   `populate*CommitStatuses`. Those functions are specified in

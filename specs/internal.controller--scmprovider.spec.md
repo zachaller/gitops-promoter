@@ -31,7 +31,9 @@ changed) or is deleted. Status is written only by the shared deferred SSA handle
 
 - **referencing GitRepository**: a GitRepository in the provider's namespace with
   `spec.scmProviderRef.name == provider.Name` **and** `spec.scmProviderRef.kind == "ScmProvider"`
-  (`promoterv1alpha1.ScmProviderKind`). Terminating GitRepositories that still exist count.
+  (`promoterv1alpha1.ScmProviderKind`, compared literally: an empty kind does not match; the CRD
+  defaults an omitted kind to `ScmProvider`, so stored objects never carry `""`). Terminating
+  GitRepositories that still exist count.
 - **core helpers** (file `finalizer_utils.go`, owned by [[internal.controller--core]], present in the
   rewrite workspace; use them, do not re-implement):
   - `handleResourceFinalizerWithDependencies(ctx, c, recorder, obj, finalizer, resourceType, checkDependencies) (deleted bool, err error)`
@@ -140,11 +142,14 @@ func (r *ScmProviderReconciler) enqueueScmProviderForGitRepository(_ context.Con
 - **B6** After `handleFinalizer` returns `(false, nil)`: `previousReady = utils.RemoveReadyCondition(&scmProvider)`.
 - **B7** Then `ensureSecretFinalizer`: when `spec.secretRef` is nil do nothing; else call
   `ensureSecretFinalizerForProvider(ctx, r.Client, provider.Namespace, spec.secretRef.name,
-  promoterv1alpha1.ScmProviderSecretFinalizer)`. Error → `failed to ensure Secret finalizer: %w`.
+  promoterv1alpha1.ScmProviderSecretFinalizer)`. Error → `failed to ensure Secret finalizer: %w`
+  (this prefix is added in Reconcile; the helper returns the core helper's error unwrapped).
 - **B8** Then `removeStaleSecretFinalizers`: list ScmProviders in the provider's namespace
   (`failed to list ScmProviders: %w`), build the set of all `spec.secretRef.name` values (non-nil
   refs), and call `removeUnreferencedSecretFinalizers(ctx, r.Client, provider.Namespace,
-  ScmProviderSecretFinalizer, referenced)`. Error → `failed to remove stale Secret finalizers: %w`.
+  ScmProviderSecretFinalizer, referenced)`. Error → `failed to remove stale Secret finalizers: %w`
+  (added in Reconcile around both the List error and the core helper's error, so a List failure
+  reads `failed to remove stale Secret finalizers: failed to list ScmProviders: <err>`).
   Effect (tested): after `spec.secretRef` changes from Secret A to Secret B, B gains and A loses
   `scmprovider.promoter.argoproj.io/secret-finalizer`. Return `ctrl.Result{}`, nil (no requeue).
 - **B9** `removeSecretFinalizer`: when `spec.secretRef` is nil → nil. Else call

@@ -99,7 +99,8 @@ kubebuilder scaffold markers `//+kubebuilder:scaffold:imports` (end of imports) 
   `--zap-log-level`, `--zap-stacktrace-level`, `--zap-time-encoding` are accepted by every subcommand. A
   `PersistentPreRun` creates `zap.New(zap.UseFlagOptions(&opts))` and installs it with both `ctrl.SetLogger` and
   `klog.SetLogger`. Then `addKubectlFlags(cmd.PersistentFlags())` and subcommands, in this order: controller, dashboard,
-  apiserver, `demo.NewDemoCommand()`, version.
+  apiserver, `demo.NewDemoCommand()`, version. The root sets no `Long`, `Run`, `SilenceUsage` or `SilenceErrors`
+  (cobra defaults: a RunE error prints `Error: <err>` and the usage).
 - **B3** `addKubectlFlags`: default loading rules (`clientcmd.NewDefaultClientConfigLoadingRules()` with
   `DefaultClientConfig = &clientcmd.DefaultClientConfig`), a persistent `--kubeconfig` string flag (default `""`, help
   `Path to a kube config. Only required if out-of-cluster`) bound to `loadingRules.ExplicitPath`, plus all standard
@@ -124,6 +125,11 @@ kubebuilder scaffold markers `//+kubebuilder:scaffold:imports` (end of imports) 
   | `tls-cipher-suites` | string slice | nil | see B10a |
   | `tls-curve-preferences` | int32 slice | nil | see B10a |
 
+  Registration order is the table order, with the certrotation flags inserted as stated below. Both slice flags
+  use `StringSliceVar`/`Int32SliceVar` with a nil default; pflag treats `[]` as a zero default only for string
+  (and int) slices, so `--help` prints `(default [])` after the `tls-curve-preferences` help and nothing for
+  `tls-cipher-suites`.
+
   plus the flags of `certrotation.NewOptions()` registered with its `AddFlags(cmd.Flags())` (e.g.
   `--apiserver-cert-rotation`; [[internal.certrotation]]), registered after `enable-http2` and before the TLS flags.
   The TLS flags fill `utils.TLSSettings{MinVersion, CipherSuites, CurvePreferences}`.
@@ -147,7 +153,9 @@ kubebuilder scaffold markers `//+kubebuilder:scaffold:imports` (end of imports) 
   KubeconfigSecretLabel: constants.KubeconfigSecretLabel, KubeconfigSecretKey: constants.KubeconfigSecretKey,
   ClusterOptions: [func setting Scheme = scheme and Cache = promotercache.ProviderClusterCacheOptions()]})`
   (`sigs.k8s.io/multicluster-runtime/providers/kubeconfig`).
-- **B14** `restConfig = ctrl.GetConfigOrDie()`, `processSignalsCtx = ctrl.SetupSignalHandler()`. Then
+- **B14** `restConfig = ctrl.GetConfigOrDie()` (not `clientConfig.ClientConfig()`: the `--kubeconfig` and override
+  flags of B3 only feed the controller namespace in B11, while the REST config comes from controller-runtime's own
+  lookup, `KUBECONFIG`/in-cluster/`~/.kube/config`), `processSignalsCtx = ctrl.SetupSignalHandler()`. Then
   `settings.BootstrapControllerInstanceID(processSignalsCtx, restConfig, controllerNamespace)` (error →
   `bootstrap controller instance ID: %w`); `instanceID = settings.ControllerInstanceID()` (logged). Then
   `getStartupSettings` (error → `read startup config: %w`); `clusterScmProviderEnabled = mode != FeatureModeDisabled`.
@@ -266,3 +274,7 @@ kubebuilder scaffold markers `//+kubebuilder:scaffold:imports` (end of imports) 
 
 - `TimedCommitStatus` setup failure panics with a plain string (`unable to create TimedCommitStatus controller`), unlike the
   others; either form is acceptable.
+- Original behaviour: the controller's REST config ignores `--kubeconfig`, `--context`, `--server` and the other B3
+  override flags (B14 uses `ctrl.GetConfigOrDie()`, whose own `kubeconfig` Go flag is never parsed under cobra), while the
+  controller namespace does honour them. The dashboard and apiserver subcommands use `clientConfig.ClientConfig()` and
+  honour them. Keep this split.

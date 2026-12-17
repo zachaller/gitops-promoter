@@ -295,6 +295,8 @@ func createK8sClient() (kubernetes.Interface, error)  // B63
   `GetContents` finds an existing file, `UpdateFile` with its SHA, else `CreateFile`; commit message `Add <filename>` in both
   cases. Errors → `failed to read manifests directory: %w`, `failed to read <file>: %w`, `failed to update <path>: %w`,
   `failed to create <path>: %w`.
+  - **B50.1** In B50 and B51 the `GetContents` result is used only to decide update vs create: its error and
+    response are discarded, so any lookup failure (404, auth, network) falls through to `CreateFile`.
 - **B51** `CopyEmbeddedDirToRepo(ctx, client, owner, repo, destPath)`: walk embedded `helm-guestbook` (including dotfiles —
   `all:` embed), for every file compute `destPath + "/" + <path without "helm-guestbook/" prefix>`; update (message
   `Update <dest>`, with SHA) when it exists, else create (message `Add <dest>`); print `✓ <dest>`. Any error →
@@ -327,4 +329,7 @@ func createK8sClient() (kubernetes.Interface, error)  // B63
 ## Notes
 
 - `config/config.yaml` and the `Config` types are vestigial (URLs are now derived from the version files).
+- Original behaviour: B2 step 7 never sets `Replacements.PrivateKey`, so `<your-private-key>` in the uploaded
+  manifests is replaced by `""` (the key reaches the cluster only through the step 8 Secret and `CreateRepoSecrets`).
+- Original behaviour: `PatchControllerConfiguration` runs twice, once inside `SetupCluster` (step 5) and again in step 12.
 - `CreateOrUpdateSecret` logs with printf-style arguments through logr (a known quirk; harmless).

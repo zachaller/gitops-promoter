@@ -451,6 +451,9 @@ func waitForServingCert(ctx context.Context, certFile, keyFile string, interval 
   | ClusterScmProvider | same, but GitRepositories in **all** namespaces with kind `"ClusterScmProvider"` |
   | anything else | `{obj.ns, controller.PromotionStrategyRefName(obj)}` if non-empty, else nil |
 
+  The kind comparison in the ScmProvider/ClusterScmProvider rows is literal: a GitRepository whose
+  `scmProviderRef.kind` is `""` matches neither (unlike B18, which treats `""` as `ScmProvider`). The CRD
+  defaults the kind to `ScmProvider`, so this only matters for objects that bypass defaulting.
   List errors in reverse lookups are logged and yield no keys. For a single match the result MUST be exactly
   `[]types.NamespacedName{key}` (tests compare with `Equal`). A ClusterScmProvider whose only referencing
   GitRepository is used by no PS yields an empty result.

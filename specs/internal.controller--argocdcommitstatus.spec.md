@@ -104,14 +104,16 @@ Reconcile (all steps in order; any error ends the reconcile)
   end of every reconcile, also on error; on error `Ready=False`, reason `ReconciliationError`, message
   `Reconciliation failed: <err.Error()>`. The reconciler never writes ACS status itself.
 - **B2** Get the ACS from the local client by `req.NamespacedName`; not found → `(ctrl.Result{}, nil)`; other error → wrapped.
-  Then `previousReady = utils.RemoveReadyCondition(&acs)` and `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`.
+  Then `previousReady = utils.RemoveReadyCondition(&acs)` and `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`
+  (its error is returned unwrapped).
 - **B3** Convert `spec.applicationSelector` with `metav1.LabelSelectorAsSelector`; error → wrapped.
 - **B4** Clusters to search: `r.KubeConfigProvider.ListClusters()`, plus `mcmanager.LocalCluster` (empty name) appended
   last when `r.watchLocalApplications` is true. For each, `r.Manager.GetCluster(ctx, name)` (error → wrapped) and list
   `argocd.ApplicationList` (all namespaces) with the selector; list error → error mentioning
   `on the local cluster` or `on cluster <name>`. Keep `(clusterName, apps)` pairs in this order.
 - **B5** If zero Applications in total → return an error
-  `no Argo CD Applications found matching selector <selector> - check that the clusters successfully engaged`.
+  `no Argo CD Applications found matching selector <selector> - check that the clusters successfully engaged`
+  where `<selector>` is the converted `labels.Selector` formatted with `%v` (i.e. `selector.String()`).
 - **B6** Get the PromotionStrategy `spec.promotionStrategyRef.name` (ACS namespace). Error → an error whose text
   contains `failed to get PromotionStrategy object` (it ends up in the Ready message).
 - **B7** Group Applications (iterating clusters in B4 order, Applications in list order), and rebuild
@@ -125,22 +127,32 @@ Reconcile (all steps in order; any error ends the reconcile)
      (an OutOfSync revision may be a branch name);
   5. add the Application to the group for its environment.
   Then sort `applicationsSelected` by: environment index in `ps.Spec.Environments` (via `utils.GetEnvironmentByBranch`;
-  unknown environments share the not-found index), then namespace, then name.
+  unknown environments share the not-found index `-1`, so they sort **before** all known environments), then
+  namespace, then name. Errors from steps 1–3 are returned wrapped as `failed to get Application: %w`.
 - **B8** Resolve head SHAs: the branch list is the group keys **sorted ascending** (so error messages are deterministic
   across reconciles). Build a git operations provider: get the PromotionStrategy again, then
   `utils.GetScmProviderAndSecretFromRepositoryReference(ctx, r.localClient, r.SettingsMgr, ps.Spec.RepositoryReference, &ps)` and
   `gitauth.CreateGitOperationsProvider(ctx, r.localClient, scmProvider, secret, {acs.Namespace, ps.Spec.RepositoryReference.Name})`;
   get the GitRepository (`utils.GetGitRepositoryFromObjectKey`); call `git.LsRemote(ctx, provider, gitRepo, branches...)`.
-  Any error → wrapped error (`failed to get head shas for target branches: ...`), so the Ready message contains the
-  ls-remote failure text including the sorted branch names, identical on every retry.
-- **B9** For each branch group: `resolvedSha` = the ls-remote result for that branch (missing → error). Aggregate:
+  Any error → wrapped error. The original's chain is exactly
+  `failed to get head shas for target branches: failed to ls-remote sha: <LsRemote error>` (or
+  `...: failed to get git auth provider: %w` / `...: failed to get GitRepository: %w` for the earlier steps). The
+  wrappers carry **no** branch list: the sorted branch names in the Ready message come from [[internal.git]]
+  `LsRemote`'s own `missing branches: [<b1>, <b2>, ...] (...)` error, which lists them in the order they were passed.
+  Passing the sorted list is therefore what makes the message identical on every retry (EX5); a rewrite MUST NOT add
+  anything non-deterministic to the wrappers and need not add a branch list of its own.
+- **B9** For each branch group: `resolvedSha` = the ls-remote result for that branch (key absent from the map →
+  error `failed to resolve target branch %q`; unreachable in practice because `LsRemote` already errors on a missing
+  branch; an empty SHA value is not treated specially). The processing order of branch groups is unspecified (the
+  original ranges over the group map); nothing observable depends on it. Aggregate:
   an Application counts as *pending* if `status.sync.revision != resolvedSha`, else *healthy* if its phase is success,
   *degraded* if failure, else *pending*. If all are healthy → `success`, description `<h>/<n> apps are healthy`; else if all
   degraded → `failure`, `<d>/<n> apps are degraded`; else `pending`,
   `Waiting for apps to be healthy (<h> healthy, <d> degraded, <p> pending)`.
 - **B10** Hysteresis: let `t` = the most recent non-nil `status.health.lastTransitionTime` in the group. If none, keep the
   phase. Otherwise `since = time.Since(t + 1s - 1ns)` (metav1.Time has second precision; assume the latest possible
-  instant). If `since < lastTransitionTimeThreshold` (5s): phase becomes `pending` (description unchanged) and the
+  instant). If `since < lastTransitionTimeThreshold` (5s): phase becomes `pending` whatever the aggregate was
+  (`success` and `failure` alike; description unchanged) and the
   reconcile's requeue candidate becomes `max(current candidate, 5s - since)`.
 - **B11** Upsert the child CommitStatus with Server-Side Apply (local client, field owner
   `constants.ArgoCDCommitStatusControllerFieldOwner`, `client.ForceOwnership`, `utils.ApplyPatch`), equivalent to
@@ -190,7 +202,9 @@ Setup and watches
   `{NamespacedName of the ACS, ClusterName: <event's cluster>}` for the **first** ACS whose selector matches the event
   object's labels (labels from the event object itself, so deletions still enqueue). Selector parse errors are logged and skipped.
   `applicationPredicate`: Create, Delete, Generic → true; Update → true iff health status, sync status, sync revision or
-  `health.lastTransitionTime` changed (or the objects are not `*argocd.Application`).
+  `health.lastTransitionTime` changed, or when either the old or the new object is not an `*argocd.Application`.
+  Only the first matching ACS (in List order) is enqueued per event; other matching ACSs are not (original behaviour,
+  keep it).
 - **B19** PromotionStrategy handler: on **Create only** (`promotionStrategyCreatePredicate`: create true; update, delete,
   generic false), enqueue every ACS in the PS namespace whose `spec.promotionStrategyRef.name` equals the PS name, using
   `EnqueueCommitStatusGatesForPromotionStrategy[promoterv1alpha1.ArgoCDCommitStatusList](ctx, localClient, ps)` and wrapping
@@ -244,4 +258,13 @@ Setup and watches
 ## Notes
 
 - `lastTransitionTimeThreshold` is also read by `promotionstrategy_controller_test.go`; keep the name and value.
+- Held-out test helpers used by other units' tests. `testArgoCDCommitStatusYAML` is defined in
+  `internal/controller/argocdcommitstatus_controller_test.go` (held out with this unit) and used by
+  `promotionstrategy_controller_test.go`; a rewriter of this unit who wants to compile or vet the
+  package before verification must provide a stand-in with exactly this declaration:
+  ```go
+  //go:embed testdata/ArgoCDCommitStatus.yaml
+  var testArgoCDCommitStatusYAML string
+  ```
+  (`testdata/ArgoCDCommitStatus.yaml` is not held out.)
 - The legacy cleanup (B14a) is slated for removal (#1460) once old clusters are migrated.

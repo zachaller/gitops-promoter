@@ -141,7 +141,8 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
   `client.InNamespace(ps.Namespace)` and `client.MatchingFields{PromotionStrategyRefField: ps.Name}`.
   If List fails it MUST log the error and return `nil`.
 - **B2** It MUST extract items with `meta.ExtractList` (on failure: log, return `nil`) and return one
-  `reconcile.Request{NamespacedName: client.ObjectKeyFromObject(item)}` per item, in list order. When
+  `reconcile.Request{NamespacedName: client.ObjectKeyFromObject(item)}` per item, in list order. Items
+  that do not implement `client.Object` are skipped silently (cannot happen for promoter list types). When
   nothing matches it returns an empty (non-nil or nil) slice; callers only test emptiness.
 - **B3** `CommitStatusGatePromotionStrategyWatchHandler` MUST return
   `handler.EnqueueRequestsFromMapFunc(...)` whose map function returns `nil` for objects that are not
@@ -150,7 +151,9 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
 ### Gate kinds and field index
 
 - **B4** `GateCommitStatusKinds` MUST compute the gate kinds once per process (`sync.Once`) from a fresh
-  `runtime.Scheme` with `promoterv1alpha1.AddToScheme`: iterate `scheme.KnownTypes(SchemeGroupVersion)`,
+  `runtime.Scheme` with `promoterv1alpha1.AddToScheme` (a failure panics, via `utilruntime.Must`;
+  `SchemeGroupVersion` and `GroupVersion` are the same value in [[api.v1alpha1]], either may be used):
+  iterate `scheme.KnownTypes(SchemeGroupVersion)`,
   keep kinds per the **gate kind** definition (pointer-to-struct dereferenced; `Spec` may be a struct or
   pointer-to-struct), sort by kind name ascending, and instantiate a zero object of each type.
 - **B5** Every call MUST return a new slice of `DeepCopyObject()` copies so callers cannot mutate the
@@ -158,7 +161,11 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
   (panic).
 - **B6** `PromotionStrategyRefName(obj)` MUST return `obj.Spec.PromotionStrategyRef.Name` via
   reflection for any object whose type has that field (gate kinds, and also e.g. RestoreActiveCommit),
-  and `""` for a nil interface, a nil pointer, or a type without the field (e.g. `*PromotionStrategy`).
+  and `""` for a nil interface, a nil pointer, or a type without the field (e.g. `*PromotionStrategy`),
+  or when `Name` is missing or not a string. Every current API type has a struct-valued `Spec` and a
+  struct-valued `PromotionStrategyRef`; the original reads through them with `FieldByName` and would
+  panic on a pointer-valued `Spec`/`PromotionStrategyRef`. No such type exists, so behaviour for
+  pointer fields (including a nil pointer `Spec`) is free.
 - **B7** `PromotionStrategyRefIndexValues(obj)` MUST return `[]string{name}` when B6 gives a non-empty
   name, else `nil`.
 - **B8** `RegisterGatePromotionStrategyRefFieldIndexes` MUST call
@@ -190,7 +197,8 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
   remove the finalizer through B10; error → `"failed to remove finalizer from Secret: %w"`.
 - **B13** `removeUnreferencedSecretFinalizers`: List Secrets in `secretNamespace` (error →
   `"failed to list Secrets: %w"`). For every Secret whose name is not `true` in `referenced` and that
-  carries `finalizer`, call B12 with a callback returning `(false, nil)`. A failure on one Secret MUST be
+  carries `finalizer`, call B12 with a callback returning `(false, nil)`; each collected error is B12's
+  error as returned (no extra per-Secret wrap). A failure on one Secret MUST be
   logged and collected, and processing MUST continue with the remaining Secrets; the result is
   `errors.Join` of the collected errors (nil when none), so the joined message contains each underlying
   error text.
@@ -202,7 +210,8 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
   `"failed to add finalizer: %w"`) and return `(false, nil)`.
 - **B15** Being deleted without the finalizer: return `(false, nil)`.
 - **B16** Being deleted with the finalizer: call `checkDependencies` (error →
-  `(false, "failed to check for dependent resources: %w")`). If it returns names: sort them, build the
+  `(false, "failed to check for dependent resources: %w")`). If it returns names: sort them (the
+  original sorts the returned slice in place with `slices.Sort`; sorting a copy is equivalent), build the
   message with `formatDependentResourceError` (L1), emit
   `recorder.Eventf(obj, nil, "Warning", "DeletionBlocked", "Deletion", msg)`, set the gauge
   `metrics.FinalizerDependentCount.WithLabelValues(resourceType, obj.GetName(), obj.GetNamespace())` to
@@ -224,7 +233,8 @@ func formatDependentResourceError(obj client.Object, resourceType string, depend
   `"<resourceType> <name>"` when the namespace is empty. One dependent:
   `"<id> still has dependent resource: <first>"`. More: `"<id> still has dependent resource <first> and
   <n-1> more"` where `<first>` is the lexicographically smallest name.
-- **L2** Event reason `DeletionBlocked`, action `Deletion`; phase event action `EvaluatingCommitStatus`.
+- **L2** Event reason `DeletionBlocked`, action `Deletion`; phase event action `EvaluatingCommitStatus`. Event types are the
+  string literals `"Normal"` and `"Warning"` (equal to `corev1.EventTypeNormal`/`EventTypeWarning`; either form is fine).
 
 ## State and Concurrency
 

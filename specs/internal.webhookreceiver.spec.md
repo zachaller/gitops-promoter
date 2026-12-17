@@ -147,7 +147,8 @@ const (
   In all these cases respond 204 with no body.
 - **B7** Every request (all status codes) is recorded with `metrics.RecordWebhookCall(ctpFound,
   responseCode, elapsed)` when the handler returns; `ctpFound` is true only when the synchronous lookup
-  enqueued a CTP.
+  found exactly one CTP. A nil `enqueueCTP` is skipped (no panic) and still counts as found: `ctpFound`
+  is true, the `Triggered reconcile ...` log line is written, and the response is 204 as for every lookup outcome.
 - **B8** The request logger carries `provider` and `deliveryID`; the delivery ID is the first non-empty
   header among: `X-Github-Delivery`, `X-Gitlab-Event-Uuid`, `X-Gitlab-Delivery`, `X-Forgejo-Delivery`,
   `X-Gitea-Delivery`, `X-Vss-Activityid`, `X-Request-Uuid`, `X-Hook-Uuid`, `X-Request-ID`; else `""`.

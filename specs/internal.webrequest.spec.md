@@ -285,6 +285,10 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
   `phase` string, empty → defaultPhase; duplicate branch →
   `validation expression environments[%d]: duplicate branch "<b>"`. Returns (default, map).
   Errors on `defaultPhase` are prefixed `validation expression defaultPhase: `.
+  - **B21.1** Check order: defaultPhase (type, then value) before `environments`; per item: object
+    check, `branch` type (prefix `validation expression environments[%d].branch: `), empty branch,
+    `phase` type and value (prefix `validation expression environments[%d].phase: `), then duplicate.
+    The first failure is returned; every error path returns phase `pending` and a nil map.
 - **B21a** String fields: a missing or nil key reads as `""`; a non-string value →
   `field "<key>" must be a string, got %T`. Phase strings: `success`, `pending`, `failure`; `""` → the
   given default; anything else → `unrecognized phase "<s>", must be one of: success, pending, failure`.
@@ -330,6 +334,8 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 - **B33** Body: if `BodyTemplate != ""` render it (error → `failed to render body template: %w`), else `""`.
 - **B34** Headers: nil when `HeaderTemplates` is empty; else a map rendering each value (error →
   `failed to render header template "<name>": %w`).
+  Headers are rendered in map iteration order, so when several header templates fail, which name is
+  reported is unspecified.
 
 ### Context = environments
 
@@ -339,13 +345,18 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
   `no SHA available for environment "<b>" (reportOn: "<r>")`; both wrapped as
   `failed to resolve current SHAs: %w` and returned before touching status.
 - **B41** Then set `Status.PromotionStrategyContext = nil` and rebuild `Status.Environments` from scratch
-  in applicable order.
+  in applicable order, starting from a non-nil empty slice (so zero applicable envs leaves `[]`, which
+  serializes like nil). In both contexts every `EmitCommitStatus` call passes
+  `ps.Spec.RepositoryReference.Name` as `repositoryRefName`.
 - **B42** Previous state per branch: Phase, LastRequestTime, LastResponseStatusCode, ResponseOutput,
   SuccessOutput, LastSuccessfulSha, and TriggerOutput/ResponseOutput/SuccessOutput unmarshalled to maps
   (unmarshal errors are logged and leave the map nil). td = `{Branch, Phase: previous phase,
   PromotionStrategy: ps, WebRequestCommitStatus: snapshot, NamespaceMetadata, TriggerOutput,
   ResponseOutput, SuccessOutput}` from previous state.
-- **B43** Skip fast path: if `Mode.Polling != nil` and `ReportOn == "proposed"` and a previous entry
+  - **B42.1** With no previous entry for the branch, the previous state is the zero value: Phase is
+    `""` (not `pending`), all outputs and maps nil. So `td.Phase` is `""` on a branch's first reconcile.
+- **B43** Skip fast path (B43 and B52 compare `ReportOn` literally to `proposed`; `""` never skips, as
+  the CRD defaults it to `proposed`): if `Mode.Polling != nil` and `ReportOn == "proposed"` and a previous entry
   exists with Phase `success` and LastSuccessfulSha == the current reported SHA: append the previous
   entry unchanged to Status.Environments; set `td.SuccessVariables` by evaluating
   `enrichWhenExprEnv(Success.When, successWhenExprData(td, nil))` (on error log at info and use nil);
@@ -375,6 +386,9 @@ func getPhasesByBranch(envs []promoterv1alpha1.Environment, defaultPhase promote
 - **B51** Resolve SHAs as B40 (wrapped `failed to resolve current SHAs (context=promotionstrategy): %w`).
   Previous state comes from `Status.PromotionStrategyContext`: Phase = `aggregatePhase` of its
   PhasePerBranch, PhasePerBranch map, LastRequestTime, LastResponseStatusCode, outputs (as B42).
+  - **B51.1** When `Status.PromotionStrategyContext` is nil the previous state is the zero value
+    (Phase `""`, PhasePerBranch nil), so B53's td.Phase and B55's previous resolved phase are `""`.
+    Only a non-nil context with an empty PhasePerBranch gives `aggregatePhase(nil)` = `pending`.
 - **B52** Skip fast path: if `Mode.Polling != nil` and `ReportOn == "proposed"` and a previous context
   exists with non-empty `LastSuccessfulShas` and for every applicable branch the previous phase is
   `success` and the last successful SHA equals the current SHA: build base td `{Phase: "success",

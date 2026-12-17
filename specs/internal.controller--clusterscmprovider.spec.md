@@ -117,11 +117,13 @@ func (r *ClusterScmProviderReconciler) enqueueClusterScmProviderForGitRepository
 - **B7** `ensureSecretFinalizer`: nil secretRef → nothing; else
   `ensureSecretFinalizerForProvider(ctx, r.Client, r.SettingsMgr.GetControllerNamespace(),
   spec.secretRef.name, promoterv1alpha1.ClusterScmProviderSecretFinalizer)`. Error →
-  `failed to ensure Secret finalizer: %w`.
+  `failed to ensure Secret finalizer: %w` (prefix added in Reconcile; the helper returns the core
+  helper's error unwrapped).
 - **B8** `removeStaleSecretFinalizers`: list all ClusterScmProviders (`failed to list ClusterScmProviders: %w`),
   collect every non-nil `spec.secretRef.name`, and call `removeUnreferencedSecretFinalizers(ctx,
   r.Client, <controller namespace>, ClusterScmProviderSecretFinalizer, referenced)`. Error →
-  `failed to remove stale Secret finalizers: %w`. Return `ctrl.Result{}`, nil. Effect (tested): after
+  `failed to remove stale Secret finalizers: %w` (added in Reconcile around both the List error and
+  the core helper's error). Return `ctrl.Result{}`, nil. Effect (tested): after
   `spec.secretRef` switches from Secret A to Secret B (both in the controller namespace), B gains and
   A loses `clusterscmprovider.promoter.argoproj.io/secret-finalizer`.
 - **B9** `removeSecretFinalizer`: nil secretRef → nil; else `removeSecretFinalizerForProvider(ctx,

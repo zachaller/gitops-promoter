@@ -72,10 +72,11 @@ unexported and free.
      `generate serving certificate: %w`); set CertPEM/KeyPEM/CAPEM. If `--tls-cert` is set: read it
      (`read --tls-cert: %w`), read `--tls-key` (`read --tls-key: %w`), and when `--ca-cert` is set read it into
      CAPEM (`read --ca-cert: %w`).
-  5. `scmserver.New` (`create server: %w`), `Start` (`start server: %w`); on return, `Shutdown` with a 10s
-     timeout on a non-cancelled context, logging (not returning) a shutdown error.
-  6. If `--ca-out` is set and the server has a CA: write it with mode 0600 (`write CA: %w`), log
-     `wrote CA certificate`.
+  5. `scmserver.New` (`create server: %w`), `Start` (`start server: %w`); only after a successful Start, defer
+     `Shutdown` with a 10s timeout on `context.WithoutCancel(ctx)`, logging (not returning) a shutdown error as
+     `logger.Error("shutdown", "error", err)`. A failed Start returns without calling Shutdown.
+  6. If `--ca-out` is set and `len(srv.CAPEM()) > 0`: write it with mode 0600 (`write CA: %w`), log
+     `logger.Info("wrote CA certificate", "path", <ca-out>)`.
   7. For each `--token`, `AddCredential{Provider: p, Token: token}` for every provider (`add token: %w`).
   8. If `--config` is set: `LoadConfig` (error returned unwrapped) then `ApplyConfig` (`apply config: %w`).
   9. Block until the context is done, then return nil (graceful exit 0 on SIGTERM).

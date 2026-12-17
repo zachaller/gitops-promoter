@@ -254,7 +254,9 @@ func (pr *PullRequest) mergeCommitFromActivities(ctx context.Context, repo *v1al
 All methods resolve the GitRepository `{obj.Namespace, Spec.RepositoryReference.Name}` (error →
 `failed to get GitRepository: %w`); `projectKey = repo.Spec.BitbucketDataCenter.Project`,
 `repoSlug = ...Name`. `Status.ID` is parsed with `strconv.Atoi` (error →
-`failed to convert PR ID "<id>" to int: %w`). Metrics: `RecordSCMCall(ctx, repo, SCMAPIPullRequest, <op>, status (500 on transport error), d, nil)`.
+`failed to convert PR ID "<id>" to int: %w`); the lookup always comes first, then the ID parse, then
+any HTTP call, so a lookup error wins over a bad ID. `GetUrl` does not parse the ID (it path-escapes
+`Status.ID` as is), and `AddLabels`/`RemoveLabels` do no lookup. Metrics: `RecordSCMCall(ctx, repo, SCMAPIPullRequest, <op>, status (500 on transport error), d, nil)`.
 
 - **B8** `Create`: `POST <prPath>` with `pullRequestPayload{Title, Description, FromRef: ref(head), ToRef: ref(base), Reviewers: []}`
   — the JSON MUST NOT contain a `version` key (and no `id`); refs are
