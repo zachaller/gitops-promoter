@@ -14,7 +14,7 @@ codegen drift; +ctrl groups also run the full controller suite). Rewritten sourc
 | P6 (pilot) | internal.controller--gitcommitstatus | PASS | PASS | ✅ certified |
 | A1 (+ctrl) | internal.types.argocd, internal.types.conditions, internal.types.constants, internal.kinds, internal.version, internal.utils.gitpaths, internal.gitauth, internal.k8sfault | PASS | running | in progress |
 | A2 (+ctrl) | internal.cache, internal.certrotation, internal.settings | running | PASS | in progress |
-| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | running | running | in progress |
+| A3 | internal.metrics, internal.webserver, internal.webserver.logr, ui.web, api.view.install, api.view.v1alpha1 | FAIL | running | ⚠️ failing — spec fix / re-run |
 | A4 (+ctrl) | internal.utils, internal.utils.ordercommitstatusgate | - | - | pending |
 | A5 (+ctrl) | internal.webrequest, webrequestsimulator, webrequestsimulator.internal.simulate, webrequestsimulator.simulatortypes | - | - | pending |
 | A6 | internal.webhookreceiver | - | - | pending |
