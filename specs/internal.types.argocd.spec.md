@@ -159,7 +159,8 @@ func init() // registers Application and ApplicationList (B1)
 
 - **B1** The `SchemeBuilder` MUST call `metav1.AddToGroupVersion(scheme, SchemeGroupVersion)`, and an
   `init` function MUST register `&Application{}` and `&ApplicationList{}` under `SchemeGroupVersion`
-  via `SchemeBuilder.Register`, so `AddToScheme` makes `argoproj.io/v1alpha1, Kind=Application` and
+  via `SchemeBuilder.Register(func(s *runtime.Scheme) error { s.AddKnownTypes(SchemeGroupVersion,
+  &Application{}, &ApplicationList{}); return nil })` (Register takes functions, not objects), so `AddToScheme` makes `argoproj.io/v1alpha1, Kind=Application` and
   `ApplicationList` known to a scheme.
 - **B2** `GetRepoURL`: when `Spec.SourceHydrator` is non-nil return `Spec.SourceHydrator.DrySource.RepoURL`;
   else when `Spec.Source` is non-nil return `Spec.Source.RepoURL`; else `""`. SourceHydrator wins when
@@ -172,9 +173,12 @@ func init() // registers Application and ApplicationList (B1)
   generator, enabled by `+kubebuilder:object:generate=true`), not hand-written.
 - **B5** The CRD generated from these types by `make manifests` is moved to
   `test/external_crds/argoproj.io_applications.yaml`; the type MUST therefore keep its kubebuilder
-  root markers and `+groupName=argoproj.io`.
+  root markers and `+groupName=argoproj.io`. Doc comments on these types and fields become CRD
+  `description:` text, so they are normative: reproduce exactly the doc comments shown in the API
+  section (only `HealthStatus` and `ApplicationList` have one) and add no others.
 
 ## Freedom
 
-- File split between the two implementation files; comment wording.
+- File split between the two implementation files; wording of comments that are not doc comments on
+  API types or fields (see B5).
 - Implementation of `GetRepoURL`/`GetEnvironment` beyond the precedence rules.
