@@ -35,6 +35,7 @@ if [[ "${SKIP_GEN_CHECK:-}" != 1 ]]; then
 import os, re, sys
 repo, dest = os.environ["REPO"] + "/", os.environ["DEST"] + "/"
 owned, dirs = set(os.environ["OWNED"].split()), set(os.environ["DIRS"].split())
+stale = {l.strip() for l in open(repo + "hack/blindrewrite/stale-generated.txt") if l.strip() and not l.startswith("#")}
 for line in sys.stdin:
     m = re.match(r"Files (\S+) and \S+ differ", line)
     if m and m.group(1).removeprefix(repo) in owned: continue
@@ -43,6 +44,7 @@ for line in sys.stdin:
         d = m.group(1).rstrip("/") + "/"
         rel = (d.removeprefix(repo) if d.startswith(repo) else d.removeprefix(dest)) + m.group(2)
         if rel in owned: continue
+        if d.startswith(repo) and rel in stale: continue
         if d.startswith(dest) and os.path.dirname(rel) in dirs and rel.endswith(".go") and not os.path.basename(rel).startswith("zz_generated"): continue
     sys.stdout.write(line)
 ')

@@ -1,0 +1,4 @@
+# Generated files committed in the original repo that a clean regeneration no longer produces
+# (controller-gen never deletes outputs). The drift check does not require a rewrite to reproduce them.
+# applyconfiguration for DependentEnvironment, a type no field references any more:
+applyconfiguration/api/v1alpha1/dependentenvironment.go
