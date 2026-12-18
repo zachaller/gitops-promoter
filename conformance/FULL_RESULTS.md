@@ -82,12 +82,22 @@ other sandboxes, the module cache copy of this project, and other agents' transc
 
 ## Results
 
-| Implementation | Stack | Specs passed | Failed | Pending | Skipped (fake-SCM only) | Wall time (2 procs) |
+**Final: all three implementations pass all 261 specs.** These are full runs of the final suite, one after
+another on the same machine, with 2 Ginkgo processes:
+
+| Implementation | Stack | Passed | Failed | Pending | Skipped (fake-SCM only) | Wall time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| original | Go, controller-runtime + multicluster-runtime | **261** | 0 | 1 | 29 | 7.0 min |
-| FULLgo (blind, first run) | Go, controller-runtime 0.25, `text/template`, expr-lang, robfig/cron | **261** | 0 | 1 | 29 | 7.4 min |
-| FULLrs (blind, first run) | Rust, kube-rs 5.3, tokio, hyper/reqwest; own Go-template and expr engines, own cron parser | **245** | 16 | 1 | 29 | 17.4 min |
-| FULLrs after spec fix C-63 | same | (running) | – | 1 | 29 | – |
+| original | Go, controller-runtime + multicluster-runtime | **261** | 0 | 1 | 29 | 6.8 min |
+| FULLgo (blind) | Go, controller-runtime 0.25, `text/template`, expr-lang, robfig/cron | **261** | 0 | 1 | 29 | 6.8 min |
+| FULLrs (blind, with C-63) | Rust, kube-rs 5.3, tokio, hyper/reqwest; own Go-template and expr engines, own cron parser | **261** | 0 | 1 | 29 | 7.2 min |
+
+How the rewrites got there:
+
+| Run | original | FULLgo | FULLrs |
+| --- | ---: | ---: | ---: |
+| 1. First run of each blind rewrite | 261/261 | **261/261** | 245/261 (16 failures, all from one spec gap) |
+| 2. After spec rule C-63 (Rust only) | n/a | n/a | 260/261 (1 failure: a race in a test helper) |
+| 3. Final suite, after the test-race fix | 261/261 | 261/261 | **261/261** |
 
 ### The Rust failures: a spec gap, not a test change
 
@@ -101,7 +111,18 @@ The spec named the field `drySha` but said nothing about how keys are matched. R
 `specs/common.md` now states the Go behaviour, and GIT-21 and GIT-41 point to it. The Rust lead received only
 that spec change, with no test names or failure output. It implemented the rule and the suite was run again.
 
-_The rerun after C-63 is in progress; this section is updated when it finishes._
+After C-63, the Rust rewrite passed 260 of 261. The one failure was a race in the suite's own helper,
+`patchInstanceIDLabel` in the instance-ID migration spec:
+
+- The helper took its merge-patch base before re-reading the object, so the patch carried the fresh
+  `resourceVersion`.
+- If the controller wrote the object between the read and the patch, the patch failed with a 409 Conflict.
+- The original test has the same latent race. The original passed 6 runs out of 6; the Rust rewrite, which
+  writes that object in the window more often, failed 1 run in 3.
+
+The fix takes the base after the read, so the patch carries only the label. Assertions and test logic are
+unchanged, and the fix is recorded in `porting/ps.md`. After it, the spec passed 5 runs out of 5 against each
+of the three implementations.
 
 ### Other findings
 
