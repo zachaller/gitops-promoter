@@ -101,3 +101,13 @@ Unchanged (all specs black-box).
 
 ## finalizer_secret_cache_test.go — file deleted
 - `Secret finalizer writes through the key-filtered cache > adds the finalizer without dropping non-promoter data keys` and `> removes the finalizer without dropping non-promoter data keys` — called unexported `ensureSecretFinalizerForProvider`/`removeSecretFinalizerForProvider` through an in-process cache built with `promotercache.OptionsForInstanceID`. Not covered (the `When secretRef is changed…` specs check the finalizer but not that unrelated Secret data keys survive).
+
+## Lead follow-up after calibration run 1 (original binary: 260/261)
+
+- argocdcommitstatus_controller_test.go, "When multiple applications provide nondeterministic branch ordering >
+  should produce a deterministic, sorted branch list across multiple reconciliations": the original pointed a
+  Fake GitRepository at the in-process git server (port 5001+N), where the repository existed without the
+  environment branches, so ls-remote failed with "missing branches: [...]" listing them. Nothing listens on that
+  port in the black-box suite, so the error never named the branches. The Secret, ScmProvider and GitRepository
+  now come from scmTarget (an empty repository on the scmserver) and the Applications' repoURL is that
+  repository's clone URL. Same logic and assertions; passes against the original.

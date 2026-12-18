@@ -1085,12 +1085,14 @@ var _ = Describe("ArgoCDCommitStatus Controller", func() {
 			ctx := context.TODO()
 
 			// Create a secret for the SCM provider
+			// Black-box port: the original pointed a Fake GitRepository at the in-process git server, where
+			// the repository existed but had none of the environment branches. Here the repository is an
+			// empty one on the scmserver, which gives the same "branches missing" failure.
+			sortingRepo := scmTarget.newRepo(ctx, "sorting-test")
 			scmSecret := &v1.Secret{
 				Name:      "fake-scm-secret",
 				Namespace: "default",
-				Data: map[string][]byte{
-					"token": []byte("fake-token"),
-				},
+				Data:      scmTarget.secretData(sortingRepo),
 			}
 			Expect(k8sClient.Create(ctx, scmSecret)).To(Succeed())
 
@@ -1098,12 +1100,7 @@ var _ = Describe("ArgoCDCommitStatus Controller", func() {
 			scmProvider := &promoterv1alpha1.ScmProvider{
 				Name:      "fake-scm-provider",
 				Namespace: "default",
-				Spec: promoterv1alpha1.ScmProviderSpec{
-					Fake: &promoterv1alpha1.Fake{},
-					SecretRef: &v1.LocalObjectReference{
-						Name: "fake-scm-secret",
-					},
-				},
+				Spec: scmTarget.scmProviderSpec(sortingRepo, "fake-scm-secret"),
 			}
 			Expect(k8sClient.Create(ctx, scmProvider)).To(Succeed())
 
@@ -1111,16 +1108,10 @@ var _ = Describe("ArgoCDCommitStatus Controller", func() {
 			gitRepo := &promoterv1alpha1.GitRepository{
 				Name:      "invalid-repo",
 				Namespace: "default",
-				Spec: promoterv1alpha1.GitRepositorySpec{
-					Fake: &promoterv1alpha1.FakeRepo{
-						Owner: "nonexistent",
-						Name:  "invalid-repo-12345",
-					},
-					ScmProviderRef: promoterv1alpha1.ScmProviderObjectReference{
-						Kind: "ScmProvider",
-						Name: "fake-scm-provider",
-					},
-				},
+				Spec: scmTarget.gitRepositorySpec(sortingRepo, promoterv1alpha1.ScmProviderObjectReference{
+					Kind: "ScmProvider",
+					Name: "fake-scm-provider",
+				}),
 			}
 			Expect(k8sClient.Create(ctx, gitRepo)).To(Succeed())
 
@@ -1180,7 +1171,7 @@ var _ = Describe("ArgoCDCommitStatus Controller", func() {
 								TargetBranch: branch,
 							},
 							DrySource: argocd.DrySource{
-								RepoURL: "http://localhost:" + gitServerPort + "/nonexistent/invalid-repo-12345",
+								RepoURL: scmTarget.unauthenticatedCloneURL(gitRepo),
 							},
 						},
 					},
