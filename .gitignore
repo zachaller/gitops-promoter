@@ -118,3 +118,7 @@ CLAUDE.md
 # Playwright MCP output
 .playwright-mcp/
 
+
+# Build output of the blind rewrites
+_rewrites/**/target/
+_rewrites/**/bin/
