@@ -83,8 +83,12 @@ func Start(logDir string, mutateConfig func(*promoterv1alpha1.ControllerConfigur
 	utilruntime.Must(promoterv1alpha1.AddToScheme(scheme))
 
 	root := RepoRoot()
+	crdDir := os.Getenv("CONFORMANCE_CRD_DIR") // devcluster sets this; the suite uses the repository's CRDs
+	if crdDir == "" {
+		crdDir = filepath.Join(root, "config", "crd", "bases")
+	}
 	testEnv := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join(root, "config", "crd", "bases")},
+		CRDDirectoryPaths:     []string{crdDir},
 		ErrorIfCRDPathMissing: true,
 	}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -130,7 +134,11 @@ func Start(logDir string, mutateConfig func(*promoterv1alpha1.ControllerConfigur
 // ShippedControllerConfiguration loads config/config/controllerconfiguration.yaml, renamed and placed in
 // the controller namespace.
 func ShippedControllerConfiguration() (*promoterv1alpha1.ControllerConfiguration, error) {
-	data, err := os.ReadFile(filepath.Join(RepoRoot(), "config", "config", "controllerconfiguration.yaml"))
+	path := os.Getenv("CONFORMANCE_CONTROLLER_CONFIG") // devcluster sets this
+	if path == "" {
+		path = filepath.Join(RepoRoot(), "config", "config", "controllerconfiguration.yaml")
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
