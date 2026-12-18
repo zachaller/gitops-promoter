@@ -30,6 +30,7 @@ Provider names in the admin API: `github`, `gitlab`, `azuredevops`, `bitbucket`,
 | `GET /api/info` | | `{"providers": {"<provider>": {"address", "domain", "baseURL"}}, "dataDir"}` |
 | `POST /api/reset` | | deletes all repositories, pull requests, statuses, webhooks |
 | `POST /api/credentials` | Credential (above) | |
+| `POST /api/github/apps` | RegisterGitHubApp | registers a GitHub App whose JWTs the GitHub API accepts (installation tokens) |
 | `POST /api/repos` | CreateRepo | RepoInfo |
 | `GET /api/repos` | | `[RepoInfo]` |
 | `GET /api/repos/{id}` | | RepoInfo (`branches` maps branch name to head SHA) |
@@ -61,6 +62,8 @@ RepoInfo     { id, provider, owner, project, name, fullName, defaultBranch, clon
 Commit       { branch, files {path: content}, delete [path], notes {notesRef: note}, parent, message
                (default "Update <branch>"), authorName, authorEmail, orphan (bool), force (bool) }
              Creates the branch if missing. notes attaches a git note (ref name as for `git notes --ref`).
+RegisterGitHubApp { appID, clientID (optional, accepted as JWT issuer), publicKeyPEM (PKIX or PKCS#1 RSA
+               public key, or the private key itself), installations [{id, account (org or user login)}] }
 PullRequestInfo { id, repoID, number, provider, repo, state, title, body, source, target, author, headSHA,
                baseSHA, mergeCommitSHA, squashCommitSHA, labels [..], conflicts, mergeabilityKnown,
                createdAt, updatedAt, closedAt, mergedAt, statuses [{context, genre, state, iterationID}]
