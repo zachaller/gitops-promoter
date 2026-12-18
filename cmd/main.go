@@ -86,6 +86,7 @@ func newControllerCommand(clientConfig clientcmd.ClientConfig) *cobra.Command {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var pprofAddr string
+	var webhookReceiverAddr string
 	apiserverCertRotation := certrotation.NewOptions()
 	var tlsMinVersion string
 	var tlsCipherSuites []string
@@ -99,6 +100,7 @@ func newControllerCommand(clientConfig clientcmd.ClientConfig) *cobra.Command {
 				metricsAddr,
 				probeAddr,
 				pprofAddr,
+				webhookReceiverAddr,
 				enableLeaderElection,
 				secureMetrics,
 				enableHTTP2,
@@ -117,6 +119,8 @@ func newControllerCommand(clientConfig clientcmd.ClientConfig) *cobra.Command {
 	cmd.Flags().StringVar(&probeAddr, "health-probe-bind-address", ":9081", "The address the probe endpoint binds to.")
 	cmd.Flags().StringVar(&pprofAddr, "pprof-bind-address", "",
 		"The address the pprof endpoint binds to. If unset, pprof is disabled.")
+	cmd.Flags().StringVar(&webhookReceiverAddr, "webhook-receiver-bind-address", fmt.Sprintf(":%d", constants.WebhookReceiverPort),
+		"The address the SCM webhook receiver binds to.")
 	cmd.Flags().BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
@@ -158,6 +162,7 @@ func runController(
 	metricsAddr string,
 	probeAddr string,
 	pprofAddr string,
+	webhookReceiverAddr string,
 	enableLeaderElection bool,
 	secureMetrics bool,
 	enableHTTP2 bool,
@@ -524,8 +529,7 @@ func runController(
 	})
 
 	g.Go(func() error {
-		//nolint:lll // long line due to function call with multiple parameters
-		if err := ignoreCanceled(whr.Start(ctx, fmt.Sprintf(":%d", constants.WebhookReceiverPort))); err != nil {
+		if err := ignoreCanceled(whr.Start(ctx, webhookReceiverAddr)); err != nil {
 			setupLog.Error(err, "unable to start webhook receiver")
 			return err
 		}
