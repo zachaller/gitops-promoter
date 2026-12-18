@@ -32,14 +32,18 @@ import (
 // a main API server plus two remote ones ("dev" and "staging") reached through kubeconfig Secrets,
 // and the test SCM server.
 type fullEnv struct {
-	envs []*envtest.Environment
-	scm  *exec.Cmd
+	envs      []*envtest.Environment
+	scm       *exec.Cmd
+	scmExited chan error // receives the SCM server's exit (once)
 }
 
 func (f *fullEnv) stop() {
 	if f.scm != nil && f.scm.Process != nil {
 		_ = syscall.Kill(-f.scm.Process.Pid, syscall.SIGTERM)
-		_ = f.scm.Wait()
+		select {
+		case <-f.scmExited:
+		case <-time.After(10 * time.Second):
+		}
 	}
 	for _, e := range f.envs {
 		_ = e.Stop()
@@ -65,6 +69,11 @@ func startFull(dir, scmBin, token string, portBase int, webhookAddr string) (*fu
 	for i, p := range providers {
 		args = append(args, fmt.Sprintf("--%s-addr=127.0.0.1:%d", p, portBase+1+i))
 	}
+	adminURL := fmt.Sprintf("http://127.0.0.1:%d", portBase)
+	// Another SCM server already answering here would make the health check below pass for the wrong process.
+	if err := waitHealthy(adminURL+"/healthz", time.Second); err == nil {
+		return nil, fmt.Errorf("port %d is already serving an SCM server; stop it or pick another -scm-port-base", portBase)
+	}
 	scmLog, err := os.Create(filepath.Join(dir, "scm-server.log"))
 	if err != nil {
 		return nil, err
@@ -75,7 +84,8 @@ func startFull(dir, scmBin, token string, portBase int, webhookAddr string) (*fu
 	if err := f.scm.Start(); err != nil {
 		return nil, fmt.Errorf("start scm server %s: %w", scmBin, err)
 	}
-	adminURL := fmt.Sprintf("http://127.0.0.1:%d", portBase)
+	f.scmExited = make(chan error, 1)
+	go func() { f.scmExited <- f.scm.Wait() }()
 	if err := waitHealthy(adminURL+"/healthz", 30*time.Second); err != nil {
 		f.stop()
 		return nil, fmt.Errorf("scm server did not become healthy (log: %s): %w", scmLog.Name(), err)
@@ -211,10 +221,24 @@ func runFull(dir, scmBin, token string, portBase int, webhookAddr string) {
 	if err != nil {
 		fail(err)
 	}
+	select {
+	case err := <-f.scmExited:
+		f.scmExited <- err // let stop() see it too
+		f.stop()
+		fail(fmt.Errorf("scm server exited during start-up (see %s): %v", filepath.Join(dir, "scm-server.log"), err))
+	default:
+	}
 	fmt.Println("# Environment is up. Press Ctrl-C (or send SIGTERM) to stop it.")
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
+	select {
+	case <-sig:
+	case err := <-f.scmExited:
+		f.scmExited <- err
+		fmt.Fprintf(os.Stderr, "scm server exited (see %s): %v\n", filepath.Join(dir, "scm-server.log"), err)
+		f.stop()
+		os.Exit(1)
+	}
 	f.stop()
 }
 
