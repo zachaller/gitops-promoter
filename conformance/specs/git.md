@@ -138,8 +138,8 @@ The hydrator (for example Argo CD's source hydrator) writes a JSON file into eac
   `could not unmarshal metadata file "<path>" at revision "<H>": <parser error>`
 
   where `<path>` is the path from GIT-20.
-- **GIT-24** Field names are matched exactly. (The original also accepts other letter cases, for example
-  `DrySha`; implementations MAY do the same. The suite does not rely on it.)
+- **GIT-24** Field names are matched as `common.md` C-63 says: case-insensitively, the last of several matching
+  keys winning. The suite relies on it: its fixtures write `drySHA`.
 
 ## Hydrated commit metadata
 
