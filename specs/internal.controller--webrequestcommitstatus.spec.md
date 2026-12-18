@@ -311,7 +311,8 @@ Used from other units: `CommitStatusGatePromotionStrategyWatchHandler`, `emitCom
   | none | `""` |
 - **B21** `checkHostAllowed(allowed, u)`: empty `u.Host` → error `URL %q has no host` (`u.Redacted()`).
   `hostMatches(allowed, lower(u.Host), lower(u.Hostname()))`: the configured entry "has a port" when
-  `(&url.URL{Host: configured}).Port() != ""` (so `[::1]:8443` has one, a bare IPv6 literal does not);
+  `(&url.URL{Host: configured}).Port() != ""` (so `[::1]:8443` has one and `[::1]` does not; an unbracketed
+  IPv6 literal such as `::1` parses as having port `1`, so it only matches a request host of exactly `::1`);
   if it has a port, compare `lower(configured)` with the full request `lower(u.Host)`; otherwise compare
   `lower((&url.URL{Host: configured}).Hostname())` with the request hostname (any port allowed).
   Mismatch → error `URL host %q is not allowed for the configured SCM provider; permitted host: %q`

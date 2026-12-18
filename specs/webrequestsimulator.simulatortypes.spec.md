@@ -110,6 +110,8 @@ type RenderedRequest struct {
   field types and field order shown; it MUST import only `api/v1alpha1` from this module.
 - **B2** The doc comments shown in the API block are the user-facing documentation of the simulator and SHOULD be kept
   in substance.
+  The `Response` comment's "string bodies are JSON-decoded" describes the real controller; the simulator itself
+  passes `Body` through unchanged ([[webrequestsimulator.internal.simulate]] B3).
 
 ## Freedom
 

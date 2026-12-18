@@ -228,7 +228,9 @@ Setup
   proposed hydrated SHA changed → true; active dry SHA changed → false; `PullRequest = {ID: "7"}` → false;
   `status.conditions` set → false.
 - **EX8** After the `gcs-simple` GCS has 3 status entries, a reconciler built directly as
-  `&GitCommitStatusReconciler{Client, Scheme, Recorder: events.NewFakeRecorder(100), SettingsMgr}` and called with
+  `&GitCommitStatusReconciler{Client: managerClient, Scheme: managerClient.Scheme(), Recorder: events.NewFakeRecorder(100), SettingsMgr}`
+  (the suite's cache-backed manager client: the plain `k8sClient` has no controller-owner-UID field index, so B11's
+  orphan cleanup fails with `field label not supported`) and called with
   `Reconcile(ctx, {Name: <gcs>, Namespace: "default"})` (retried until it returns no error) returns
   `RequeueAfter` equal to `settings.GetRequeueDuration[GitCommitStatusConfiguration]` (> 0).
 
@@ -240,5 +242,11 @@ Setup
 
 ## Notes
 
+- Test setup: a PromotionStrategy made with `promotionStrategyResource` also needs its ordering gate
+  (`declareDependentsSuccessfulGate` + `createDependentsSuccessfulCommitStatus`, see
+  [[internal.controller--promotionstrategy]] B5); without it the PS status never fills in and B6.1 fails on every reconcile.
+- The field comments on `GitCommitStatusEnvironmentStatus` in the API types mention a `pending` phase and a nil
+  `ExpressionResult` on compile failure; the implemented behaviour is this spec's (an expression that fails to
+  compile or evaluate fails the whole reconcile, EX3). Follow the spec.
 - The status entry is appended before the upsert, so a failed upsert may leave a status entry without a CommitStatus.
 - `ExpressionResult` is a `*bool`; it is set on every successfully evaluated environment.

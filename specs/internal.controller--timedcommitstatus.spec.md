@@ -120,7 +120,8 @@ Per-environment evaluation (in `spec.environments` order)
   persisted status may show the environment while the CommitStatus is missing).
 - **B9** Upsert the child CommitStatus with `utils.UpsertCommitStatus` and params:
   `Parent` = the TCS, `RepoRefName` = `ps.Spec.RepositoryReference.Name`, `Branch` = env branch,
-  `Sha` = active hydrated SHA, `Key` = `tcs.Spec.CommitStatusKey()`, `Description` from B7,
+  `Sha` = active hydrated SHA, `Key` = `tcs.Spec.CommitStatusKey()` (the API marks this method Deprecated; keep
+  using it here, with `//nolint:staticcheck // SA1019`, until spec.key becomes required), `Description` from B7,
   `Phase` from B7, `PublishTo` = `tcs.Spec.PublishTo` (passed through unchanged; a non-nil empty list
   MUST stay an explicit empty list on the CommitStatus), `FieldOwner` =
   `constants.TimedCommitStatusControllerFieldOwner`. On error return an error wrapping it
@@ -182,6 +183,7 @@ Setup
 | **L2** | field owner | `constants.TimedCommitStatusControllerFieldOwner` = `promoter.argoproj.io/timedcommitstatus-controller` |
 | **L3** | success description | `Time-based gate requirement met for %s environment` |
 | **L4** | pending description | `Waiting for %s duration gate to complete on %s environment` (duration via `time.Duration.String()`, then branch) |
+| **L5** | (retired; IDs are not reused) | — |
 | **L6** | pending requeue | `time.Minute` |
 | **L7** | requeue fallback on settings error | `time.Hour` |
 

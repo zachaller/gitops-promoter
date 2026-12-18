@@ -91,7 +91,9 @@ func renderCommitStatus(ctx context.Context, wrcs *promoterv1alpha1.WebRequestCo
   - Otherwise (environments context, including empty Context): resolver = `newResolveFromSliceByBranch` — the **first**
     entry whose `Branch` equals the requested branch; none → `(nil, nil)`.
   - `simulatorHTTPResponseToWeb` copies `StatusCode`, `Body` and `Headers` from `m.Response` into a
-    `webrequest.HTTPResponse`.
+    `webrequest.HTTPResponse`. `Body` is copied **unchanged**: a string body stays a string (no JSON decoding
+    here, whatever the `simulatortypes.Response` doc comment suggests; that comment describes what the real
+    controller does with a live response).
 - **B4** With `exec = newMockHTTPEXecutor(resolver)` and `wr := webrequest.NewReconciler(exec, simulatedCommitEmitter{})`,
   call `wr.ReconcileWebRequestCommitStatusPromotionStrategy(ctx, wrcs, ps, args.NamespaceMetadata)` in promotionstrategy
   context (error → `simulate promotionstrategy reconcile: %w`) or `wr.ReconcileWebRequestCommitStatusEnvironments(...)`

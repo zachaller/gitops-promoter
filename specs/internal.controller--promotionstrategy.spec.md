@@ -141,7 +141,9 @@ func (r *PromotionStrategyReconciler) calculateStatus(ps *promoterv1alpha1.Promo
   `failed to resolve orderCommitStatusRef: %w`. (The resolver's messages contain
   `orderCommitStatusRef` and `was not found` for a missing gate object, and `promotionStrategyRef.name`
   when the gate points at another PS.) This happens **before** any CTP is created: a PS whose gate
-  does not exist never gets CTPs (tests rely on this to own a CTP themselves).
+  does not exist never gets CTPs (tests rely on this to own a CTP themselves). There is no watch on the gate
+  kind (B13), so such a PS recovers only when the controller's rate limiter retries the failed reconcile, or a
+  later PS/CTP event arrives; tests create the gate right after the PS so the early, short backoff steps pick it up.
 - **B6** `ensureControllerInstanceIDStable(ctx, r.SettingsMgr)`; error returned.
 - **B7** Upsert one CTP per `ps.Spec.Environments[i]`, in order, keeping the returned (server-applied)
   objects in a slice aligned with the environments (B14–B19). Error →

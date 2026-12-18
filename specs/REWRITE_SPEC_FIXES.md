@@ -160,3 +160,20 @@ Priority key: P1 = confirmed error or contradiction. P2 = held-out test helper s
 - view2ts items, simulator/simulatortypes items, bitbucket_cloud `<%T>` placeholders, azuredevops B12/B18-B20 metrics codes, gitea B11/B15/B17, apiserver B5/B7/B12/B22/B23/B24/B26/B34/B40/B51, utils B4/B14/B27.2/B73/B77, ocsg B3/B4: single-rewriter and lower value, or they would need long new prose; not checked for lack of time.
 - forgejo B1 field-name typo: it exists only in the API block, which mirrors the code.
 - DSCS/CTP B22 predicate difference: stylistic.
+
+## Round 2 (main @ e4bc2f3): fixes applied after all round-2 rewrites passed
+
+Every round-2 rewrite had already passed, so these edits are clarifications and corrections. No re-run was needed.
+- internal.controller--webrequestcommitstatus B21 (P1): the spec said a bare IPv6 literal has no port, but
+  `(&url.URL{Host: "::1"}).Port()` returns `"1"`. It now says only bracketed literals behave as described.
+- internal.controller--gitcommitstatus EX8 (P1): the direct reconciler must use `managerClient`, as the test
+  does. The plain `k8sClient` lacks the controller-owner-UID index that B11 lists by.
+- internal.controller--gitcommitstatus Notes (P3): a test PromotionStrategy needs its DependentsSuccessful gate.
+  The API field comments (pending phase, nil ExpressionResult) do not match the behaviour; follow the spec.
+- internal.controller--timedcommitstatus B9 (P3): `CommitStatusKey()` is Deprecated in the API but still used,
+  with `//nolint:staticcheck`. Literals table: the retired L5 is listed.
+- internal.controller--promotionstrategy B5 (P3): a PS whose gate is missing recovers only through rate-limited
+  retries or later PS/CTP events, because the controller does not watch the gate kind.
+- webrequestsimulator.internal.simulate B3 and simulatortypes B2 (P1): the two A5r2 rewrites diverged here.
+  The simulator copies `Body` unchanged; JSON-decoding string bodies is the real controller's behaviour, not
+  the simulator's.
