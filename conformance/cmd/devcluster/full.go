@@ -47,7 +47,7 @@ func (f *fullEnv) stop() {
 }
 
 // startFull starts the full environment in dir and prints what a controller needs to run against it.
-func startFull(dir, scmBin, token string, portBase int) (*fullEnv, error) {
+func startFull(dir, scmBin, token string, portBase int, webhookAddr string) (*fullEnv, error) {
 	f := &fullEnv{}
 	ctx := context.Background()
 
@@ -151,7 +151,7 @@ func startFull(dir, scmBin, token string, portBase int) (*fullEnv, error) {
 	fmt.Printf("export KUBECONFIG=%s\n", kubeconfigs["main"])
 	fmt.Printf("export SSL_CERT_FILE=%s\n", caFile)
 	fmt.Printf("export GIT_SSL_CAINFO=%s\n", caFile)
-	fmt.Println("export PROMOTER_WEBHOOK_RECEIVER_ADDR=127.0.0.1:3333")
+	fmt.Printf("export PROMOTER_WEBHOOK_RECEIVER_ADDR=%s\n", webhookAddr)
 	fmt.Printf("# Controller namespace: default. Remote clusters: dev (%s), staging (%s); their kubeconfig Secrets\n",
 		kubeconfigs["dev"], kubeconfigs["staging"])
 	fmt.Println("#   are default/dev and default/staging in the main cluster.")
@@ -195,7 +195,7 @@ func waitHealthy(url string, timeout time.Duration) error {
 	return last
 }
 
-func runFull(dir, scmBin, token string, portBase int) {
+func runFull(dir, scmBin, token string, portBase int, webhookAddr string) {
 	if scmBin == "" {
 		scmBin = "scm-server"
 		if self, err := os.Executable(); err == nil {
@@ -204,7 +204,7 @@ func runFull(dir, scmBin, token string, portBase int) {
 			}
 		}
 	}
-	f, err := startFull(dir, scmBin, token, portBase)
+	f, err := startFull(dir, scmBin, token, portBase, webhookAddr)
 	if err != nil {
 		fail(err)
 	}

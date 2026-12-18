@@ -50,6 +50,9 @@ To *evaluate* a TCS `T` in namespace `N`:
 
 ## The CommitStatus for an environment
 
+These rules are the TimedCommitStatus case of the shared gate conventions in `commit-status.md` (GATE-1 to
+GATE-11); they agree with them.
+
 - **TCS-20** For TCS `T` and branch `B` the CommitStatus is in `T`'s namespace and has:
   - `metadata.name`: `SafeName(T.metadata.name + "-" + B + "-timed")` (rule C-50).
   - `metadata.labels`:

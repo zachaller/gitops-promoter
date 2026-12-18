@@ -8,7 +8,7 @@
 // Usage:
 //
 //	devcluster [-dir DIR] [-requeue 5s] [-instance-id ID]
-//	devcluster -full [-dir DIR] [-scm-server PATH] [-scm-token TOKEN] [-scm-port-base 9000]
+//	devcluster -full [-dir DIR] [-scm-server PATH] [-scm-token TOKEN] [-scm-port-base 9000] [-webhook-addr 127.0.0.1:3333]
 //
 // It prints `export KUBECONFIG=...` and runs until interrupted (Ctrl-C or SIGTERM).
 //
@@ -44,6 +44,7 @@ func main() {
 	scmBin := flag.String("scm-server", "", "SCM server binary for -full (default: scm-server next to this program, then on PATH)")
 	scmToken := flag.String("scm-token", "devtoken", "access token every SCM provider accepts (-full)")
 	scmPortBase := flag.Int("scm-port-base", 9000, "admin port of the SCM server; providers listen on the next 7 ports (-full)")
+	webhookAddr := flag.String("webhook-addr", "127.0.0.1:3333", "PROMOTER_WEBHOOK_RECEIVER_ADDR to print (-full)")
 	flag.Parse()
 	if *dir == "" {
 		d, err := os.MkdirTemp("", "devcluster-")
@@ -53,7 +54,7 @@ func main() {
 		*dir = d
 	}
 	if *full {
-		runFull(*dir, *scmBin, *scmToken, *scmPortBase)
+		runFull(*dir, *scmBin, *scmToken, *scmPortBase, *webhookAddr)
 		return
 	}
 	env, err := harness.Start(*dir, func(cc *promoterv1alpha1.ControllerConfiguration) {

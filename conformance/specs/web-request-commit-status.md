@@ -53,15 +53,12 @@ To *evaluate* a WRCS `W` in namespace `N`:
   is `Disabled`, `NamespaceMetadata` is `{Labels: empty, Annotations: empty}`. Otherwise read Namespace `N`; if
   that fails, the evaluation fails. `NamespaceMetadata` is then `{Labels: N's labels, Annotations: N's
   annotations}`.
-- **WRCS-5** Remember the *previous phase per branch*:
-  - in the environments context, each `status.environments[].phase` by `branch`;
-  - in the promotionstrategy context, each `status.promotionStrategyContext.phasePerBranch[].phase` by `branch`.
-
-  Use whichever of the two is present in the current status, both if both are.
+- **WRCS-5** Remember the *previous phase per branch* from the current status: each `status.environments[].phase` by
+  `branch`, then each `status.promotionStrategyContext.phasePerBranch[].phase` by `branch`. Where a branch is in
+  both, the second one wins. The new phases (WRCS-7) are read from the new status in the same way.
 - **WRCS-6** Run the environments context (WRCS-10) or the promotionstrategy context (WRCS-30), according to
   `spec.mode.context`.
-- **WRCS-7** If that succeeded, emit a phase-change Event (GATE-20) for each branch whose new phase (from the new
-  status, as in WRCS-5) differs from its previous phase. Then delete orphans (GATE-10) and apply child readiness
+- **WRCS-7** If that succeeded, emit a phase-change Event (GATE-20) for each branch in the new status whose new phase differs from its previous phase. Then delete orphans (GATE-10) and apply child readiness
   (GATE-8). The evaluation succeeded.
 - **WRCS-8** If any step fails, the evaluation fails (rule C-31). Children already written stay. The status is
   written with the failure (WRCS-15).
