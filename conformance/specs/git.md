@@ -101,7 +101,8 @@ The hydrator (for example Argo CD's source hydrator) writes a JSON file into eac
   (`activePath` on the PromotionStrategy environment or the ChangeTransferPolicy), the path is
   `<P>/hydrator.metadata`, where `P` is used as given (no leading or trailing `/` is added or removed beyond
   normal path joining).
-- **GIT-21** Content: a JSON object. Fields read (all optional, unknown fields ignored):
+- **GIT-21** Content: a JSON object. Fields read (all optional, unknown fields ignored; keys match the field names
+  case-insensitively, `common.md` C-63, so `drySHA` sets `drySha`):
 
   | Field | Type | Meaning |
   | --- | --- | --- |
@@ -185,9 +186,9 @@ commit's SHA (fan-out allowed) to a blob holding the note text.
 
 - **GIT-40** The hydrator may write a note on a hydrated commit under `refs/notes/hydrator.metadata`. The
   controller only reads this ref; it MUST NOT write it.
-- **GIT-41** The note text, trimmed, is a JSON object with the fields of GIT-21; only `drySha` is used. A note
-  that is not valid JSON counts as no note. A missing notes ref on the server counts as "no notes" (not an error),
-  and any notes the controller saw earlier for it MUST be forgotten.
+- **GIT-41** The note text, trimmed, is a JSON object with the fields of GIT-21 (keys matched as in C-63); only
+  `drySha` is used. A note that is not valid JSON counts as no note. A missing notes ref on the server counts as
+  "no notes" (not an error), and any notes the controller saw earlier for it MUST be forgotten.
 - **GIT-42** *Hydrator note for a branch tip* `T` with *expected dry SHA* `E` (`E` is the `drySha` of `T`'s
   metadata file, possibly empty):
   1. If `T` has a note, that is the result.

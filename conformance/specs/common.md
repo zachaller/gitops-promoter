@@ -306,6 +306,17 @@ Kubernetes conditions (`type`, `status`, `reason`, `message`, `observedGeneratio
   by the CRDs (branches, object names, keys) contain none of the escaped characters, so in practice the result is
   `<x>` between double quotes.
 
+## Reading JSON
+
+- **C-63** Where a spec lists the fields the program reads from a JSON object (the hydrator metadata file and
+  notes in `git.md`, commit trailers, SCM API responses, webhook payloads), a key matches a field name
+  *case-insensitively*: `drySHA`, `DrySha` and `drysha` all set `drySha`. When several keys of one object match
+  the same field, the last of them in the object wins. Keys that match no field are ignored. This does not apply
+  where a JSON object is handed on as data with its keys as written (for example a web request's response body
+  given to an expression, `web-request-commit-status.md`).
+
+  Writers of the hydrator metadata file use `drySHA` as well as `drySha`; both MUST be read.
+
 ## Remote clusters
 
 ArgoCDCommitStatus (`argocd-commit-status.md`) reads Argo CD Applications from other clusters. This section is
