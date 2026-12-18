@@ -1,0 +1,20 @@
+[package]
+name = "tcs-controller"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kube = { version = "5.3", default-features = false, features = ["client", "runtime", "rustls-tls", "ring", "http-proxy", "unstable-runtime"] }
+k8s-openapi = { version = "0.29", features = ["latest"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
+futures = "0.3"
+serde_json = "1"
+jiff = "0.2"
+anyhow = "1"
+
+[profile.release]
+debug = false
+
+[[bin]]
+name = "tcsd"
+path = "src/main.rs"

@@ -72,8 +72,12 @@ To *evaluate* a TCS `T` in namespace `N`:
   its `status`, MUST be left alone. Server-side apply with field manager
   `promoter.argoproj.io/timedcommitstatus-controller` and forced ownership is the recommended way.
 - **TCS-22** `spec.publishTo`: if `T.spec.publishTo` is present, copy it exactly. An explicit empty list MUST stay
-  an explicit empty list `[]` on the CommitStatus. If `T.spec.publishTo` is absent, do not set the field, so the
-  CommitStatus CRD default (`["scm"]`) applies.
+  an explicit empty list `[]` on the CommitStatus, also when the CommitStatus held a non-empty list before (for
+  example after `T.spec.publishTo` changed from `["scm"]` to `[]`). Server-side apply alone does not do this:
+  the API server drops the empty list and the CommitStatus CRD default comes back, so follow it with a merge
+  patch or use an update. If `T.spec.publishTo` is absent, do not set the field, so the CommitStatus CRD default
+  (`["scm"]`) applies. (The TimedCommitStatus CRD also defaults `spec.publishTo` to `["scm"]`, so through the
+  API server it is normally present.)
 - **TCS-25** *Orphans.* A CommitStatus in `T`'s namespace is an orphan of `T` if (a) its controller owner
   reference points to `T`'s `uid`, (b) its label `promoter.argoproj.io/timed-commit-status` is
   `SafeLabel(T.metadata.name)`, and (c) it is not one of the CommitStatuses written in TCS-4. Delete each orphan;

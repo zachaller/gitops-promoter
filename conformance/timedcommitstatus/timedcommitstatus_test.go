@@ -670,3 +670,21 @@ func patchConfig(t *testing.T, mutate func(*promoterv1alpha1.ControllerConfigura
 	}, timeout, interval).Should(Succeed())
 	time.Sleep(time.Second) // let the implementation's view of the configuration catch up
 }
+
+// TCS-22: changing publishTo from the default to an explicit empty list is copied to the CommitStatus.
+func TestPublishToChangedToEmpty(t *testing.T) {
+	name := "tcs-publish-change"
+	createPS(t, name, nil, []string{dev}, envState{dev, newSha(), at(time.Now().Add(-time.Minute))})
+	createTCS(t, name, name, nil, nil, tcsEnv{dev, time.Second})
+	cleanup(t, tcsObj(name), psObj(name))
+
+	eventually(t, "publishTo default", func(g Gomega) {
+		g.Expect(getCS(g, csName(name, dev)).Spec.PublishTo).To(HaveValue(Equal([]promoterv1alpha1.CommitStatusPublishTo{"scm"})))
+	})
+	updateTCS(t, name, func(s *promoterv1alpha1.TimedCommitStatusSpec) { s.PublishTo = &[]promoterv1alpha1.CommitStatusPublishTo{} })
+	eventually(t, "publishTo changed to []", func(g Gomega) {
+		cs := getCS(g, csName(name, dev))
+		g.Expect(cs.Spec.PublishTo).NotTo(BeNil())
+		g.Expect(*cs.Spec.PublishTo).To(BeEmpty())
+	})
+}
