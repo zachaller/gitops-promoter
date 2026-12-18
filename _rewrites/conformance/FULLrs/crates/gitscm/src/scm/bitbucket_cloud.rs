@@ -1,5 +1,6 @@
 //! Bitbucket Cloud (scm-bitbucket-cloud.md).
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{id_string, parse_time, query, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use promoter_core::scmresolve::ScmContext;
@@ -90,14 +91,14 @@ impl ScmClient for BitbucketCloudClient {
         let mut pages = 0;
         while let Some(u) = url {
             let v = self.call_ok(Method::GET, &u, None).await?.json()?;
-            if let Some(pr) = v.get("values").and_then(|x| x.as_array()).and_then(|a| a.first()) {
+            if let Some(pr) = v.ci("values").and_then(|x| x.as_array()).and_then(|a| a.first()) {
                 return Ok(Some(FoundPullRequest {
-                    id: pr.get("id").and_then(id_string).unwrap_or_default(),
+                    id: pr.ci("id").and_then(id_string).unwrap_or_default(),
                     created_at: parse_time(str_of(pr, &["created_on"])),
                     labels: None,
                 }));
             }
-            url = v.get("next").and_then(|n| n.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
+            url = v.ci("next").and_then(|n| n.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
             pages += 1;
             if pages >= 1000 {
                 return Err(Error::new(format!("no open pull request from {source:?} to {target:?} in the first 1000 pages")));
@@ -135,7 +136,7 @@ impl ScmClient for BitbucketCloudClient {
             "reviewers": [], "message": "", "close_source_branch": false,
         });
         let v = self.call_ok(Method::POST, &self.repo_url("/pullrequests/"), Some(&body)).await?.json()?;
-        v.get("id").and_then(id_string).ok_or_else(|| Error::new("Bitbucket returned empty pull request response"))
+        v.ci("id").and_then(id_string).ok_or_else(|| Error::new("Bitbucket returned empty pull request response"))
     }
 
     async fn update_pull_request(&self, id: &str, title: &str, description: &str) -> Result<(), Error> {
@@ -196,7 +197,7 @@ impl ScmClient for BitbucketCloudClient {
         let body = json!({"key": key, "state": state, "url": url, "description": req.description});
         let v = self.call_ok(Method::POST, &self.repo_url(&format!("/commit/{}/statuses/build", seg(&req.sha))), Some(&body)).await?.json()?;
         // BBC-61
-        let Some(st) = v.get("state").and_then(|s| s.as_str()) else {
+        let Some(st) = v.ci("state").and_then(|s| s.as_str()) else {
             return Err(Error::new("state field missing or invalid type in Bitbucket API response"));
         };
         let phase = match st {

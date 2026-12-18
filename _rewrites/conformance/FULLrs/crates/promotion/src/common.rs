@@ -250,7 +250,7 @@ pub fn go_json_string(s: &str) -> String {
 
 /// First value of a trailer key (empty if absent).
 pub fn first_value(t: &promoter_core::services::Trailers, key: &str) -> String {
-    t.get(key).and_then(|v| v.first()).cloned().unwrap_or_default()
+    promoter_core::trailers::get_ci(t, key).and_then(|v| v.first()).cloned().unwrap_or_default()
 }
 
 /// Whether a git error says the object is not in the local copy (CTP-35).

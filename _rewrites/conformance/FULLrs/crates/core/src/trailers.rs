@@ -73,3 +73,17 @@ mod tests {
         assert!(parse_trailers("Signed-off-by: a\n").await.unwrap().is_empty());
     }
 }
+
+/// Values of trailer / history-note key `k` (common.md C-63): the key spelled exactly `k` if present, else a
+/// key equal to `k` ignoring case (history notes are decoded with [`crate::jsonci`], so there is at most one).
+pub fn get_ci<'a>(t: &'a crate::services::Trailers, k: &str) -> Option<&'a Vec<String>> {
+    if let Some(v) = t.get(k) {
+        return Some(v);
+    }
+    t.iter().filter(|(key, _)| key.eq_ignore_ascii_case(k) || key.to_lowercase() == k.to_lowercase()).map(|(_, v)| v).last()
+}
+
+/// Whether trailer / history-note key `k` is present, ignoring case (C-63).
+pub fn has_ci(t: &crate::services::Trailers, k: &str) -> bool {
+    get_ci(t, k).is_some()
+}

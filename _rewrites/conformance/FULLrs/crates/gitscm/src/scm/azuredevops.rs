@@ -1,5 +1,6 @@
 //! Azure DevOps (scm-azuredevops.md).
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{basic, id_string, parse_time, query, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use promoter_core::scmresolve::ScmContext;
@@ -67,9 +68,9 @@ pub async fn entra_token(http: &reqwest::Client, client_id: &str, tenant_id: &st
     if !status.is_success() {
         return Err(Error::new(format!("POST {url}: {} {body}", status.as_u16())));
     }
-    let v: Value = serde_json::from_str(&body).map_err(|e| Error::new(format!("POST {url}: {e}")))?;
+    let v: Value = promoter_core::jsonci::parse(&body).map_err(|e| Error::new(format!("POST {url}: {e}")))?;
     let tok = str_of(&v, &["access_token"]).to_string();
-    let ttl = v.get("expires_in").and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))).unwrap_or(600);
+    let ttl = v.ci("expires_in").and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok()))).unwrap_or(600);
     cache.lock().unwrap().insert(key, (tok.clone(), Instant::now() + Duration::from_secs(ttl.saturating_sub(120).max(30))));
     Ok(tok)
 }
@@ -139,20 +140,20 @@ impl AzureClient {
             return;
         };
         let Ok(v) = r.json() else { return };
-        for pr in v.get("value").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
-            let Some(id) = pr.get("pullRequestId").and_then(id_string) else { continue };
+        for pr in v.ci("value").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+            let Some(id) = pr.ci("pullRequestId").and_then(id_string) else { continue };
             let Ok(r) = self.call_ok(Method::GET, &self.repo_url(&format!("/pullRequests/{}/iterations", seg(&id)), &[]), None).await else {
                 continue;
             };
             let Ok(it) = r.json() else { continue };
             let best = it
-                .get("value")
+                .ci("value")
                 .and_then(|x| x.as_array())
                 .cloned()
                 .unwrap_or_default()
                 .iter()
                 .filter(|i| str_of(i, &["sourceRefCommit", "commitId"]).eq_ignore_ascii_case(sha))
-                .filter_map(|i| i.get("id").and_then(|x| x.as_i64()))
+                .filter_map(|i| i.ci("id").and_then(|x| x.as_i64()))
                 .max();
             let Some(iter_id) = best else { continue };
             let mut body = status.clone();
@@ -172,9 +173,9 @@ impl ScmClient for AzureClient {
             &[("searchCriteria.status", "active"), ("searchCriteria.sourceRefName", &s), ("searchCriteria.targetRefName", &t)],
         );
         let v = self.call_ok(Method::GET, &url, None).await?.json()?;
-        let Some(pr) = v.get("value").and_then(|x| x.as_array()).and_then(|a| a.first()).cloned() else { return Ok(None) };
+        let Some(pr) = v.ci("value").and_then(|x| x.as_array()).and_then(|a| a.first()).cloned() else { return Ok(None) };
         Ok(Some(FoundPullRequest {
-            id: pr.get("pullRequestId").and_then(id_string).unwrap_or_default(),
+            id: pr.ci("pullRequestId").and_then(id_string).unwrap_or_default(),
             created_at: parse_time(str_of(&pr, &["creationDate"])),
             labels: None,
         }))
@@ -209,7 +210,7 @@ impl ScmClient for AzureClient {
         }
         let body = json!({"title": title, "description": description, "sourceRefName": ref_name(head), "targetRefName": ref_name(base)});
         let v = self.call_ok(Method::POST, &self.repo_url("/pullRequests", &[]), Some(&body)).await?.json()?;
-        v.get("pullRequestId").and_then(id_string).ok_or_else(|| Error::new("Azure DevOps returned empty pull request response"))
+        v.ci("pullRequestId").and_then(id_string).ok_or_else(|| Error::new("Azure DevOps returned empty pull request response"))
     }
 
     async fn update_pull_request(&self, id: &str, title: &str, description: &str) -> Result<(), Error> {
@@ -315,6 +316,6 @@ impl ScmClient for AzureClient {
         };
         // AZ-62
         let _ = tokio::time::timeout(Duration::from_secs(30), self.post_pr_statuses(&req.sha, &body)).await;
-        Ok(CommitStatusResult { id: v.get("id").and_then(id_string), sha: req.sha.clone(), phase: phase.to_string() })
+        Ok(CommitStatusResult { id: v.ci("id").and_then(id_string), sha: req.sha.clone(), phase: phase.to_string() })
     }
 }

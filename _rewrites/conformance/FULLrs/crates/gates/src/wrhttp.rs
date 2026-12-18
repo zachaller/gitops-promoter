@@ -320,8 +320,9 @@ async fn oauth2_token(ctx: &Arc<Context>, token_url: &str, id: &str, secret: &st
     if !status.is_success() {
         return Err(format!("oauth2: cannot fetch token: {status}\nResponse: {text}"));
     }
-    let token = match serde_json::from_str::<serde_json::Value>(&text) {
-        Ok(j) => j.get("access_token").and_then(|v| v.as_str()).map(|s| s.to_string()),
+    // C-63: the token response's fields match case-insensitively (unlike a WRCS response body, which is data).
+    let token = match promoter_core::jsonci::parse(&text) {
+        Ok(j) => promoter_core::jsonci::CiGet::ci(&j, "access_token").and_then(|v| v.as_str()).map(|s| s.to_string()),
         Err(_) => url::form_urlencoded::parse(text.as_bytes()).find(|(k, _)| k == "access_token").map(|(_, v)| v.into_owned()),
     };
     match token {

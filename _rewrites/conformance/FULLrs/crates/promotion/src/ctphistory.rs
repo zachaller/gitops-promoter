@@ -207,7 +207,8 @@ fn parse_time(s: &str) -> Option<String> {
 pub fn keys_under(t: &Trailers, prefix: &str) -> Vec<String> {
     let mut keys = BTreeSet::new();
     for k in t.keys() {
-        let Some(rest) = k.strip_prefix(prefix) else { continue };
+        // C-63: trailer keys from the history note match case-insensitively.
+        let Some(rest) = k.get(..prefix.len()).filter(|h| h.eq_ignore_ascii_case(prefix)).map(|_| &k[prefix.len()..]) else { continue };
         if rest.is_empty() {
             continue;
         }
@@ -225,7 +226,7 @@ fn commit_statuses_from(t: &Trailers, prefix: &str) -> Vec<CommitStatusPhase> {
             let phase = first_value(t, &format!("{prefix}{key}-phase"));
             let url = first_value(t, &format!("{prefix}{key}-url"));
             let url = if url.is_empty() || is_http_url(&url) { url } else { String::new() };
-            let desc = t.get(&format!("{prefix}{key}-description")).and_then(|v| v.first());
+            let desc = promoter_core::trailers::get_ci(t, &format!("{prefix}{key}-description")).and_then(|v| v.first());
             let description = desc.and_then(|d| serde_json::from_str::<String>(d).ok()).unwrap_or_default();
             CommitStatusPhase { key, phase, url, description }
         })
@@ -242,6 +243,15 @@ mod tests {
             t.entry(k.to_string()).or_default().push(v.to_string());
         }
         t
+    }
+
+    #[test]
+    fn c63_trailer_keys_case_insensitive() {
+        let t = tr(&[("commit-status-proposed-Deploy-PHASE", "success"), ("PROMOTER-RESTORED-FROM", "abc")]);
+        assert_eq!(keys_under(&t, "Commit-status-proposed-"), vec!["Deploy".to_string()]);
+        let cs = commit_statuses_from(&t, "Commit-status-proposed-");
+        assert_eq!((cs[0].key.as_str(), cs[0].phase.as_str()), ("Deploy", "success"));
+        assert_eq!(first_value(&t, "Promoter-restored-from"), "abc");
     }
 
     #[test]

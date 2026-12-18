@@ -1,5 +1,6 @@
 //! GitLab (scm-gitlab.md).
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{id_string, parse_time, query, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use promoter_core::scmresolve::ScmContext;
@@ -117,7 +118,7 @@ impl ScmClient for GitLabClient {
         let v = r.json()?;
         let Some(mr) = v.as_array().and_then(|a| a.first()).cloned() else { return Ok(None) };
         let labels = mr
-            .get("labels")
+            .ci("labels")
             .and_then(|l| l.as_array())
             .map(|a| {
                 a.iter()
@@ -129,7 +130,7 @@ impl ScmClient for GitLabClient {
             })
             .unwrap_or_default();
         Ok(Some(FoundPullRequest {
-            id: mr.get("iid").and_then(id_string).unwrap_or_default(),
+            id: mr.ci("iid").and_then(id_string).unwrap_or_default(),
             created_at: parse_time(str_of(&mr, &["created_at"])),
             labels: Some(labels),
         }))
@@ -154,7 +155,7 @@ impl ScmClient for GitLabClient {
             "closed" => Ok(Some(PullRequestInfo { state: PullRequestState::Closed, merged_at: None, merged_target_sha: String::new() })),
             _ => {
                 let p = self.call_ok(Method::GET, &self.url(""), None).await?.json()?;
-                let archived = p.get("archived").and_then(|a| a.as_bool()) == Some(true);
+                let archived = p.ci("archived").and_then(|a| a.as_bool()) == Some(true);
                 let state = if archived { PullRequestState::Closed } else { PullRequestState::Open };
                 Ok(Some(PullRequestInfo { state, merged_at: None, merged_target_sha: String::new() }))
             }
@@ -165,7 +166,7 @@ impl ScmClient for GitLabClient {
         // GL-20
         let body = json!({"title": title, "source_branch": head, "target_branch": base, "description": description});
         let v = self.call_ok(Method::POST, &self.url("/merge_requests"), Some(&body)).await?.json()?;
-        v.get("iid").and_then(id_string).ok_or_else(|| Error::new("GitLab returned empty merge request response"))
+        v.ci("iid").and_then(id_string).ok_or_else(|| Error::new("GitLab returned empty merge request response"))
     }
 
     async fn update_pull_request(&self, id: &str, title: &str, description: &str) -> Result<(), Error> {
@@ -249,7 +250,7 @@ impl ScmClient for GitLabClient {
             "pending" => "pending",
             _ => "failure",
         };
-        Ok(CommitStatusResult { id: v.get("id").and_then(id_string), sha: req.sha.clone(), phase: phase.to_string() })
+        Ok(CommitStatusResult { id: v.ci("id").and_then(id_string), sha: req.sha.clone(), phase: phase.to_string() })
     }
 }
 

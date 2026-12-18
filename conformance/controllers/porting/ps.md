@@ -63,3 +63,11 @@ implementation would exit and the Ready=False state is only observable in a race
 in-process suite never saw this because its manager had no shutdown hook. The observable behaviour (the
 process exits on drift, keeps running otherwise) is covered by the rewritten instanceID drift specs in
 controllerconfiguration_controller_test.go, which run their own implementation copies.
+
+## instanceid_migration_test.go — test race fixed (no assertion or logic change)
+- `patchInstanceIDLabel` took its merge-patch base *before* re-reading the object, so the patch carried the fresh
+  `resourceVersion` and failed with a 409 Conflict whenever the controller wrote the object between the helper's
+  Get and Patch. The base is now taken after the Get, so the patch holds only the label. The original in-process
+  test has the same latent race. Against the original binary the spec passed 6/6 before the fix. Against the
+  Rust rewrite, which writes the gate object in that window more often, it failed 1 run in 3. Found in the
+  Rust conformance run.

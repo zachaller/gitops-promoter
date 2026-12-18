@@ -8,6 +8,7 @@ pub mod errors;
 pub mod events;
 pub mod expr;
 pub mod http;
+pub mod jsonci;
 pub mod k8s;
 pub mod names;
 pub mod queue;

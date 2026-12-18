@@ -1,5 +1,6 @@
 //! GitHub (scm-github.md): GitHub App authentication (GH-5..GH-8) and the REST contract.
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{id_string, parse_time, query, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use base64::Engine;
@@ -138,7 +139,7 @@ async fn installation_id(http: &reqwest::Client, auth: &AppAuth, owner: &str, jw
             return Err(r.error());
         }
         let v = r.json()?;
-        found = Some(v.get("id").and_then(|x| x.as_i64()).ok_or_else(|| Error::new(format!("GET {url}: response has no installation id")))?);
+        found = Some(v.ci("id").and_then(|x| x.as_i64()).ok_or_else(|| Error::new(format!("GET {url}: response has no installation id")))?);
         break;
     }
     let mut c = caches().lock().unwrap();
@@ -233,12 +234,12 @@ impl GitHubClient {
         if str_of(pr, &["head", "ref"]) != source {
             return false;
         }
-        let head_repo = match pr.get("head").and_then(|h| h.get("repo")) {
+        let head_repo = match pr.ci("head").and_then(|h| h.ci("repo")) {
             Some(r) if !r.is_null() => r,
             _ => return false,
         };
-        let hid = head_repo.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
-        let bid = pr.get("base").and_then(|b| b.get("repo")).and_then(|r| r.get("id")).and_then(|x| x.as_i64()).unwrap_or(0);
+        let hid = head_repo.ci("id").and_then(|x| x.as_i64()).unwrap_or(0);
+        let bid = pr.ci("base").and_then(|b| b.ci("repo")).and_then(|r| r.ci("id")).and_then(|x| x.as_i64()).unwrap_or(0);
         if hid != 0 && bid != 0 {
             return hid == bid;
         }
@@ -253,12 +254,12 @@ impl GitHubClient {
             for pr in v.as_array().cloned().unwrap_or_default() {
                 if self.matches(&pr, source) {
                     let labels = pr
-                        .get("labels")
+                        .ci("labels")
                         .and_then(|l| l.as_array())
                         .map(|a| a.iter().map(|l| str_of(l, &["name"]).to_string()).collect())
                         .unwrap_or_default();
                     return Ok(Some(FoundPullRequest {
-                        id: pr.get("number").and_then(id_string).unwrap_or_default(),
+                        id: pr.ci("number").and_then(id_string).unwrap_or_default(),
                         created_at: parse_time(str_of(&pr, &["created_at"])),
                         labels: Some(labels),
                     }));
@@ -334,14 +335,14 @@ impl ScmClient for GitHubClient {
             return Err(r.error());
         }
         let v = r.json()?;
-        if v.get("merged").and_then(|m| m.as_bool()) == Some(true) {
+        if v.ci("merged").and_then(|m| m.as_bool()) == Some(true) {
             return Ok(Some(PullRequestInfo {
                 state: PullRequestState::Merged,
                 merged_at: parse_time(str_of(&v, &["merged_at"])),
                 merged_target_sha: str_of(&v, &["merge_commit_sha"]).to_string(),
             }));
         }
-        let archived = v.get("base").and_then(|b| b.get("repo")).and_then(|r| r.get("archived")).and_then(|a| a.as_bool()) == Some(true);
+        let archived = v.ci("base").and_then(|b| b.ci("repo")).and_then(|r| r.ci("archived")).and_then(|a| a.as_bool()) == Some(true);
         let state = if str_of(&v, &["state"]) == "closed" || archived { PullRequestState::Closed } else { PullRequestState::Open };
         Ok(Some(PullRequestInfo { state, merged_at: None, merged_target_sha: String::new() }))
     }
@@ -351,7 +352,7 @@ impl ScmClient for GitHubClient {
         let body = json!({"title": title, "head": head, "base": base, "body": description});
         let r = self.call_ok(Method::POST, &self.repo_url("/pulls"), Some(&body)).await?;
         let v = r.json()?;
-        match v.get("number").and_then(id_string) {
+        match v.ci("number").and_then(id_string) {
             Some(n) if n != "0" => Ok(n),
             _ => Err(Error::new("GitHub returned empty pull request response")),
         }
@@ -448,7 +449,7 @@ impl ScmClient for GitHubClient {
         };
         let v = r.json()?;
         // GH-63
-        Ok(CommitStatusResult { id: v.get("id").and_then(id_string), sha: req.sha.clone(), phase: req.phase.clone() })
+        Ok(CommitStatusResult { id: v.ci("id").and_then(id_string), sha: req.sha.clone(), phase: req.phase.clone() })
     }
 }
 

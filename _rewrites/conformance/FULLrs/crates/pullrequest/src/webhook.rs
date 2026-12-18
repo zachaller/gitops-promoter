@@ -1,6 +1,7 @@
 //! Webhook receiver (webhook-receiver.md, WH-*): plain HTTP, every path, triggers the ChangeTransferPolicy
 //! whose proposed (else active) hydrated SHA is the push's *before SHA*.
 
+use promoter_core::jsonci::CiGet;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::header::{HeaderMap, CONTENT_LENGTH, CONTENT_TYPE};
@@ -99,8 +100,9 @@ pub fn detect_from_headers(h: &HeaderMap) -> Option<Provider> {
 
 /// WH-10 row 7: a JSON object with top-level `eventType` and `publisherId`.
 pub fn is_azure_body(body: &[u8]) -> bool {
-    match serde_json::from_slice::<Value>(body) {
-        Ok(Value::Object(m)) => m.contains_key("eventType") && m.contains_key("publisherId"),
+    // C-63: payload keys match case-insensitively.
+    match promoter_core::jsonci::parse_slice(body) {
+        Ok(Value::Object(m)) => m.ci_has("eventType") && m.ci_has("publisherId"),
         _ => false,
     }
 }
@@ -126,7 +128,7 @@ fn path<'a>(v: &'a Value, p: &[&str]) -> Option<&'a Value> {
     let mut cur = v;
     for k in p {
         cur = match cur {
-            Value::Object(m) => m.get(*k)?,
+            Value::Object(m) => m.ci(k)?,
             Value::Array(a) => a.get(k.parse::<usize>().ok()?)?,
             _ => return None,
         };
@@ -143,7 +145,7 @@ fn non_empty_array(v: Option<&Value>) -> Option<&Vec<Value>> {
 
 /// WH-11: the before SHA of a push event (`None` = not a push of that provider / not JSON / empty).
 pub fn before_sha(provider: Provider, body: &[u8]) -> Option<String> {
-    let v: Value = serde_json::from_slice(body).ok()?;
+    let v: Value = promoter_core::jsonci::parse_slice(body).ok()?;
     if !v.is_object() {
         return None;
     }
@@ -283,6 +285,17 @@ fn schedule_retry(ctx: Arc<Context>, sha: String) {
 mod tests {
     use super::*;
     use hyper::header::HeaderValue;
+
+    #[test]
+    fn c63_case_insensitive_payload_keys() {
+        assert_eq!(before_sha(Provider::GitHub, br#"{"Before":"abc","PUSHER":{}}"#).as_deref(), Some("abc"));
+        assert_eq!(before_sha(Provider::GitHub, br#"{"before":"a","BEFORE":"b","pusher":{}}"#).as_deref(), Some("b"));
+        assert_eq!(
+            before_sha(Provider::BitbucketCloud, br#"{"Push":{"Changes":[{"Old":{"Target":{"Hash":"h"}}}]},"Actor":{}}"#).as_deref(),
+            Some("h")
+        );
+        assert!(is_azure_body(br#"{"EventType":"git.push","publisherid":"tfs"}"#));
+    }
 
     #[test]
     fn detection() {

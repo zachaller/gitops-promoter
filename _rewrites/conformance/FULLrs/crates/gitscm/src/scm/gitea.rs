@@ -1,5 +1,6 @@
 //! Gitea and Forgejo (scm-gitea.md).
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{basic, id_string, parse_time, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use promoter_core::scmresolve::ScmContext;
@@ -70,7 +71,7 @@ impl GiteaClient {
             let r = self.call_ok(Method::GET, &self.repo_url(&format!("/labels?page={page}&limit={PAGE}")), None).await?;
             let items = r.json()?.as_array().cloned().unwrap_or_default();
             for l in &items {
-                out.push((str_of(l, &["name"]).to_string(), l.get("id").and_then(|x| x.as_i64()).unwrap_or(0)));
+                out.push((str_of(l, &["name"]).to_string(), l.ci("id").and_then(|x| x.as_i64()).unwrap_or(0)));
             }
             if items.len() < PAGE || (r.has_link() && r.next_link().is_none()) {
                 break;
@@ -98,12 +99,12 @@ impl ScmClient for GiteaClient {
             for pr in &items {
                 if str_of(pr, &["head", "label"]) == source && str_of(pr, &["base", "label"]) == target {
                     let labels = pr
-                        .get("labels")
+                        .ci("labels")
                         .and_then(|l| l.as_array())
                         .map(|a| a.iter().map(|l| str_of(l, &["name"]).to_string()).collect())
                         .unwrap_or_default();
                     return Ok(Some(FoundPullRequest {
-                        id: pr.get("number").and_then(id_string).unwrap_or_default(),
+                        id: pr.ci("number").and_then(id_string).unwrap_or_default(),
                         created_at: parse_time(str_of(pr, &["created_at"])),
                         labels: Some(labels),
                     }));
@@ -132,7 +133,7 @@ impl ScmClient for GiteaClient {
             return Err(r.error());
         }
         let v = r.json()?;
-        if v.get("merged").and_then(|m| m.as_bool()) == Some(true) {
+        if v.ci("merged").and_then(|m| m.as_bool()) == Some(true) {
             return Ok(Some(PullRequestInfo {
                 state: PullRequestState::Merged,
                 merged_at: parse_time(str_of(&v, &["merged_at"])),
@@ -147,7 +148,7 @@ impl ScmClient for GiteaClient {
         // GT-20
         let body = json!({"head": head, "base": base, "title": title, "body": description});
         let v = self.call_ok(Method::POST, &self.repo_url("/pulls"), Some(&body)).await?.json()?;
-        v.get("number").and_then(id_string).ok_or_else(|| Error::new("gitea returned empty pull request response"))
+        v.ci("number").and_then(id_string).ok_or_else(|| Error::new("gitea returned empty pull request response"))
     }
 
     async fn update_pull_request(&self, id: &str, title: &str, description: &str) -> Result<(), Error> {
@@ -202,7 +203,7 @@ impl ScmClient for GiteaClient {
             let r = self.call(Method::POST, &self.repo_url("/labels"), Some(&json!({"name": l, "color": "00254a", "description": ""}))).await?;
             if r.ok() {
                 let v = r.json()?;
-                ids.push(v.get("id").and_then(|x| x.as_i64()).unwrap_or(0));
+                ids.push(v.ci("id").and_then(|x| x.as_i64()).unwrap_or(0));
                 continue;
             }
             if r.status == 422 {
@@ -247,6 +248,6 @@ impl ScmClient for GiteaClient {
         let body = json!({"state": state, "target_url": req.url, "description": req.description, "context": req.name});
         let v = self.call_ok(Method::POST, &self.repo_url(&format!("/statuses/{}", seg(&req.sha))), Some(&body)).await?.json()?;
         // GT-61
-        Ok(CommitStatusResult { id: v.get("id").and_then(id_string), sha: req.sha.clone(), phase: req.phase.clone() })
+        Ok(CommitStatusResult { id: v.ci("id").and_then(id_string), sha: req.sha.clone(), phase: req.phase.clone() })
     }
 }

@@ -1,5 +1,6 @@
 //! Bitbucket Data Center (scm-bitbucket-datacenter.md).
 
+use promoter_core::jsonci::CiGet;
 use crate::http::{basic, id_string, send, seg, str_of, Resp};
 use async_trait::async_trait;
 use chrono::{TimeZone, Utc};
@@ -83,15 +84,15 @@ impl BitbucketDataCenterClient {
                 return Err(r.error());
             }
             let v = r.json()?;
-            for a in v.get("values").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+            for a in v.ci("values").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
                 if str_of(&a, &["action"]) == "MERGED" {
                     return Ok(str_of(&a, &["commit", "id"]).to_string());
                 }
             }
-            if v.get("isLastPage").and_then(|x| x.as_bool()).unwrap_or(true) {
+            if v.ci("isLastPage").and_then(|x| x.as_bool()).unwrap_or(true) {
                 break;
             }
-            match v.get("nextPageStart").and_then(|x| x.as_i64()) {
+            match v.ci("nextPageStart").and_then(|x| x.as_i64()) {
                 Some(n) => start = n,
                 None => break,
             }
@@ -128,23 +129,23 @@ impl ScmClient for BitbucketDataCenterClient {
                 return Err(Error::new(format!("unexpected status code {} when listing pull requests: {}", r.status, r.body.trim())));
             }
             let v = r.json()?;
-            for pr in v.get("values").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+            for pr in v.ci("values").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
                 if str_of(&pr, &["fromRef", "displayId"]) == source
                     && str_of(&pr, &["toRef", "displayId"]) == target
                     && str_of(&pr, &["toRef", "repository", "project", "key"]).eq_ignore_ascii_case(&self.project)
                     && str_of(&pr, &["toRef", "repository", "slug"]).eq_ignore_ascii_case(&self.repo)
                 {
                     return Ok(Some(FoundPullRequest {
-                        id: pr.get("id").and_then(id_string).unwrap_or_default(),
-                        created_at: pr.get("createdDate").and_then(ms_time),
+                        id: pr.ci("id").and_then(id_string).unwrap_or_default(),
+                        created_at: pr.ci("createdDate").and_then(ms_time),
                         labels: None,
                     }));
                 }
             }
-            if v.get("isLastPage").and_then(|x| x.as_bool()).unwrap_or(true) {
+            if v.ci("isLastPage").and_then(|x| x.as_bool()).unwrap_or(true) {
                 return Ok(None);
             }
-            match v.get("nextPageStart").and_then(|x| x.as_i64()) {
+            match v.ci("nextPageStart").and_then(|x| x.as_i64()) {
                 Some(n) => start = Some(n),
                 None => return Ok(None),
             }
@@ -171,7 +172,7 @@ impl ScmClient for BitbucketDataCenterClient {
                 }
                 PullRequestInfo {
                     state: PullRequestState::Merged,
-                    merged_at: v.get("closedDate").and_then(ms_time),
+                    merged_at: v.ci("closedDate").and_then(ms_time),
                     merged_target_sha: sha,
                 }
             }
@@ -187,15 +188,15 @@ impl ScmClient for BitbucketDataCenterClient {
         if r.status != 201 {
             return Err(Error::new(format!("unexpected status code {} when creating pull request: {}", r.status, r.body.trim())));
         }
-        r.json()?.get("id").and_then(id_string).ok_or_else(|| Error::new("Bitbucket Data Center returned empty pull request response"))
+        r.json()?.ci("id").and_then(id_string).ok_or_else(|| Error::new("Bitbucket Data Center returned empty pull request response"))
     }
 
     async fn update_pull_request(&self, id: &str, title: &str, description: &str) -> Result<(), Error> {
         // BBD-25
         let pr = self.get_pr(id).await?;
         let body = json!({
-            "id": pr.get("id").cloned().unwrap_or_else(|| json!(id.parse::<i64>().unwrap_or(0))),
-            "version": pr.get("version").cloned().unwrap_or(json!(0)),
+            "id": pr.ci("id").cloned().unwrap_or_else(|| json!(id.parse::<i64>().unwrap_or(0))),
+            "version": pr.ci("version").cloned().unwrap_or(json!(0)),
             "title": title,
             "description": description,
             "fromRef": self.ref_obj(str_of(&pr, &["fromRef", "displayId"])),
@@ -219,7 +220,7 @@ impl ScmClient for BitbucketDataCenterClient {
             )));
         }
         // BBD-31
-        let version = pr.get("version").and_then(|x| x.as_i64()).unwrap_or(0);
+        let version = pr.ci("version").and_then(|x| x.as_i64()).unwrap_or(0);
         let mut body = json!({"strategyId": "no-ff"});
         if !commit_message.is_empty() {
             body["message"] = json!(commit_message);
@@ -235,7 +236,7 @@ impl ScmClient for BitbucketDataCenterClient {
     async fn close_pull_request(&self, id: &str) -> Result<(), Error> {
         // BBD-35
         let pr = self.get_pr(id).await?;
-        let version = pr.get("version").and_then(|x| x.as_i64()).unwrap_or(0);
+        let version = pr.ci("version").and_then(|x| x.as_i64()).unwrap_or(0);
         let r = self.call(Method::POST, &self.url(&format!("{}/{}/decline?version={version}", self.pr_path(), seg(id))), None).await?;
         if r.status != 200 {
             return Err(Error::new(format!("unexpected status code {} when declining pull request: {}", r.status, r.body.trim())));

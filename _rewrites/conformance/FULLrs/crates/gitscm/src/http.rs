@@ -1,6 +1,7 @@
 //! Small HTTP helper shared by the SCM clients: sending JSON requests, error texts (scm.md SCM-11),
 //! percent-encoding (SCM-15) and `Link` header parsing (SCM-14).
 
+use promoter_core::jsonci::CiGet;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use promoter_core::Error;
 use reqwest::header::HeaderMap;
@@ -58,7 +59,8 @@ impl Resp {
         if self.body.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&self.body)
+        // C-63: SCM response fields match case-insensitively (see `CiGet::ci`).
+        promoter_core::jsonci::parse(&self.body)
             .map_err(|e| Error::new(format!("{} {}: failed to decode response body: {e}", self.method, self.url)))
     }
     /// The status line text, e.g. `405 Method Not Allowed`.
@@ -73,30 +75,30 @@ impl Resp {
     /// The SCM's error message extracted from the body (JSON `message`, `error.message`,
     /// `errors[].message`), else the trimmed body.
     pub fn message(&self) -> String {
-        if let Ok(v) = serde_json::from_str::<Value>(&self.body) {
+        if let Ok(v) = promoter_core::jsonci::parse(&self.body) {
             let mut parts: Vec<String> = Vec::new();
-            match v.get("message") {
+            match v.ci("message") {
                 Some(Value::String(s)) => parts.push(s.clone()),
                 Some(Value::Array(a)) => parts.extend(a.iter().map(value_text)),
-                Some(Value::Object(_)) => parts.push(v["message"].to_string()),
+                Some(m @ Value::Object(_)) => parts.push(m.to_string()),
                 _ => {}
             }
-            if let Some(e) = v.get("error") {
+            if let Some(e) = v.ci("error") {
                 match e {
                     Value::String(s) => parts.push(s.clone()),
                     Value::Object(o) => {
-                        if let Some(m) = o.get("message") {
+                        if let Some(m) = o.ci("message") {
                             parts.push(value_text(m));
                         }
                     }
                     _ => {}
                 }
             }
-            if let Some(Value::Array(errs)) = v.get("errors") {
+            if let Some(Value::Array(errs)) = v.ci("errors") {
                 for e in errs {
-                    if let Some(m) = e.get("message") {
+                    if let Some(m) = e.ci("message") {
                         parts.push(value_text(m));
-                    } else if let Some(m) = e.get("code") {
+                    } else if let Some(m) = e.ci("code") {
                         parts.push(value_text(m));
                     }
                 }
@@ -211,7 +213,7 @@ pub fn id_string(v: &Value) -> Option<String> {
 pub fn str_of<'a>(v: &'a Value, path: &[&str]) -> &'a str {
     let mut cur = v;
     for p in path {
-        cur = match cur.get(p) {
+        cur = match cur.ci(p) {
             Some(x) => x,
             None => return "",
         };

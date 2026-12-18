@@ -134,6 +134,7 @@ API server's message, e.g. `secrets "x" not found`), `is_not_found`, `is_conflic
 - `duration.rs`: `parse_go_duration` / `format_go_duration` (C-60/C-61; nanoseconds), `parse_std`, `format_std`.
 - `time.rs`: `now()`, `format_k8s` (RFC3339 seconds `Z`), `parse`.
 - `trailers.rs`: `parse_trailers(text)` / `add_trailer` via `git interpret-trailers` (GIT-35).
+- `jsonci.rs`: C-63 case-insensitive JSON keys (`parse`, `CiGet::ci`, `from_str` with known field names). Use it for every JSON object whose fields the program reads; never for data handed on as written. `trailers::get_ci`/`has_ci` do the same for trailer maps.
 - `scmresolve.rs`: `resolve(ctx, ns, repo_name)` / `resolve_repository` → `ScmContext` (GitRepository, provider
   spec/kind/type, Secret data) or `ResolveError{message (exact C-82 text), missing: Option<(kind, name)>}`.
 - `config.rs`: `Section`, `StartupSettings`, `missing_config_error`.

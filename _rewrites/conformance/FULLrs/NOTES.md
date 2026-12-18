@@ -254,6 +254,39 @@ Go-style JSON string encoding.
 - RAC-8: a repeated restore that is not `unchanged` emits `Restored` again.
 - RAC-30 unblock: best-effort fetch of A's tip before stamping, clone error suffix ` for unblock`.
 
+### common.md C-63 (case-insensitive JSON keys; spec revision after stage 2)
+- One shared implementation: `core/src/jsonci.rs`.
+  - `jsonci::parse`/`parse_slice` decode JSON with an order-preserving visitor. Within each object, keys equal
+    ignoring case (Unicode lower-case fold) collapse to the last one in document order. Its spelling and value
+    are kept, and exact duplicates also resolve to the last one.
+  - `CiGet::ci` (for `Value` and `Map`) looks a field up case-insensitively, trying the exact spelling first.
+  - `canon_keys` + `jsonci::from_str` rename keys to the known field names of a serde struct.
+- Applied to:
+  - the hydrator metadata file, including `references[].commit` (`META_FIELDS` in `gitscm/src/git.rs`), so
+    `drySHA` and `DrySha` are read as `drySha`;
+  - hydrator notes (GIT-41);
+  - promotion-history notes (GIT-51). Their trailer keys collapse case-insensitively and every trailer lookup
+    (`trailers::get_ci`/`has_ci`, `common::first_value`, CTPH `keys_under`, the restore/unblock checks) matches
+    keys ignoring case;
+  - every SCM API response (`http::Resp::json`/`message`, `str_of`, and every field read in `scm/*.rs`, plus the
+    Azure token exchange);
+  - webhook payloads (WH-10 row 7 detection, WH-11 paths);
+  - the WRCS oauth2 token response.
+- Not applied, because the data is handed on as written:
+  - WRCS response bodies given to expressions;
+  - `Commit.Trailers` in GitCommitStatus;
+  - `fromJson`/`fromJSON` in templates and expressions;
+  - Kubernetes objects.
+- Trailer keys parsed from commit messages (not JSON) are also looked up case-insensitively, exact spelling first.
+- Type errors in the metadata file now come from `serde_json::from_value`, so they no longer carry a
+  `line/column` position. JSON syntax errors keep it. The Go-style date error of GIT-23 is unchanged.
+- Verified:
+  - unit tests in core `jsonci`, gitscm `meta_parse`/`history_note_ci`, pullrequest webhook and promotion CTPH;
+  - end to end: a hydrator.metadata with `drySHA`, `SUBJECT`, `References[].Commit.{SHA,RepoUrl}` and a
+    hydrator note `{"DrySha": ...}` fill the CTP `active.dry`/`proposed.dry` fields (sha, subject, commit time,
+    references), and the PRs are created;
+  - the provider, webhook, RAC, label and gate scenarios were re-run on all 7 providers with no regressions.
+
 ## Stage 2 — integration and end-to-end verification
 
 Build: `build.sh` builds offline first (`cargo build --release -j 2 --locked --offline`, all crates come from the
@@ -261,7 +294,7 @@ local registry cache via the committed `Cargo.lock`) and falls back to an online
 copies the binary to `bin/promoter`. Verified from a clean copy of `impl/` (no `target/`, no `bin/`), started from
 another working directory with the network proxy disabled: 4 min 36 s at `-j 2`, no warnings. `run.sh` execs
 `bin/promoter` (falling back to `target/release/promoter`) and was used from that clean copy and from another cwd.
-`cargo test -j 2 --lib` passes for every crate (core 16, gates 14, gitscm 8, promotion 17, pullrequest 16).
+`cargo test -j 2 --lib` passes for every crate (after C-63: core 21, gates 14, gitscm 9, promotion 18, pullrequest 17).
 
 Logging: stderr, `PROMOTER_LOG` filter (default `info`); ANSI colours only when stderr is a terminal.
 

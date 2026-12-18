@@ -215,6 +215,9 @@ impl MetaErr {
     }
 }
 
+/// Field names of the hydrator metadata file and its references (GIT-21), matched case-insensitively (C-63).
+const META_FIELDS: &[&str] = &["drySha", "repoURL", "author", "date", "subject", "body", "references", "commit", "sha"];
+
 #[derive(Deserialize, Default, Debug)]
 struct MetaFile {
     #[serde(rename = "drySha", default)]
@@ -319,7 +322,9 @@ pub fn parse_history_note(text: &str) -> Option<Trailers> {
     if t.is_empty() {
         return None;
     }
-    let m: BTreeMap<String, Vec<String>> = serde_json::from_str(t).ok()?;
+    // C-63: keys equal ignoring case collapse to the last one in the note.
+    let v = promoter_core::jsonci::parse(t).ok()?;
+    let m: BTreeMap<String, Vec<String>> = serde_json::from_value(v).ok()?;
     if m.is_empty() {
         None
     } else {
@@ -328,7 +333,7 @@ pub fn parse_history_note(text: &str) -> Option<Trailers> {
 }
 
 fn first<'a>(t: &'a Trailers, k: &str) -> Option<&'a str> {
-    t.get(k).and_then(|v| v.first()).map(|s| s.as_str())
+    promoter_core::trailers::get_ci(t, k).and_then(|v| v.first()).map(|s| s.as_str())
 }
 
 fn retryable_push(stderr: &str) -> bool {
@@ -559,7 +564,7 @@ impl LocalRepo {
             return Err(MetaErr::Git(Error::new(o.err_text())));
         }
         let content = String::from_utf8_lossy(&o.stdout).into_owned();
-        serde_json::from_str::<MetaFile>(&content).map(Some).map_err(|e| {
+        promoter_core::jsonci::from_str::<MetaFile>(&content, META_FIELDS).map(Some).map_err(|e| {
             MetaErr::Unmarshal(Error::new(format!("could not unmarshal metadata file \"{path}\" at revision \"{sha}\": {e}")))
         })
     }
@@ -701,14 +706,14 @@ impl LocalRepo {
 
     async fn hydrator_note_dry(&self, sha: &str) -> Result<Option<String>, Error> {
         let Some(text) = self.note_text(HYDRATOR_NOTES, sha).await? else { return Ok(None) };
-        let v: serde_json::Value = match serde_json::from_str(text.trim()) {
+        let v: serde_json::Value = match promoter_core::jsonci::parse(text.trim()) {
             Ok(v) => v,
             Err(_) => return Ok(None),
         };
         if !v.is_object() {
             return Ok(None);
         }
-        Ok(Some(v.get("drySha").and_then(|s| s.as_str()).unwrap_or("").to_string()))
+        Ok(Some(promoter_core::jsonci::CiGet::ci(&v, "drySha").and_then(|s| s.as_str()).unwrap_or("").to_string()))
     }
 }
 
@@ -901,7 +906,7 @@ impl GitRepo for Repo {
         if t.is_empty() {
             return Ok(PromotionNoteResult::default());
         }
-        if !t.contains_key("Pull-request-merge-time") {
+        if !promoter_core::trailers::has_ci(&t, "Pull-request-merge-time") {
             let ci = r.git(&["log", "-1", "--format=%cI", merge_sha, "--"]).await?.trim().to_string();
             t.insert("Pull-request-merge-time".into(), vec![ci]);
         }
@@ -968,7 +973,7 @@ impl GitRepo for Repo {
             let rf = first(&hist, RESTORED_FROM).unwrap_or("");
             if !rf.is_empty() && (rf == target || rf == rsha) {
                 let note = r.history_note(&t0).await.map_err(restore_err)?;
-                if note.map(|n| n.contains_key(UNBLOCKED_AT)).unwrap_or(false) {
+                if note.map(|n| promoter_core::trailers::has_ci(&n, UNBLOCKED_AT)).unwrap_or(false) {
                     let message = format!(
                         "active tip \"{t0}\" already restores \"{target}\" and carries Promoter-restore-unblocked-at; it cannot be restored again until the active branch moves"
                     );
@@ -984,7 +989,7 @@ impl GitRepo for Repo {
         }
         // 5.
         let (rhist, _) = r.history_or_trailers(&rsha).await.map_err(restore_err)?;
-        if rhist.contains_key(RESTORED_FROM) {
+        if promoter_core::trailers::has_ci(&rhist, RESTORED_FROM) {
             return Err(RestoreError::Other(Error::new(format!(
                 "commit \"{target}\" carries Promoter-restored-from and cannot be restored to"
             ))));
@@ -1028,7 +1033,7 @@ impl GitRepo for Repo {
         r.ensure_commit(sha).await?;
         let (hist, _) = r.history_or_trailers(sha).await?;
         let Some(rf) = first(&hist, RESTORED_FROM) else { return Ok(RestoreState::default()) };
-        let unblocked = r.history_note(sha).await?.map(|n| n.contains_key(UNBLOCKED_AT)).unwrap_or(false);
+        let unblocked = r.history_note(sha).await?.map(|n| promoter_core::trailers::has_ci(&n, UNBLOCKED_AT)).unwrap_or(false);
         let blocked = match r.first_parent(sha).await? {
             Some(p) => r.dry_sha_of(&p, active_path).await.map_err(MetaErr::into_error)?,
             None => String::new(),
@@ -1045,10 +1050,10 @@ impl GitRepo for Repo {
             r.fetch_notes_locked(&[HISTORY_NOTES]).await?;
         }
         let (mut hist, from_note) = r.history_or_trailers(sha).await?;
-        if !hist.contains_key(RESTORED_FROM) {
+        if !promoter_core::trailers::has_ci(&hist, RESTORED_FROM) {
             return Ok(false);
         }
-        if from_note && hist.contains_key(UNBLOCKED_AT) {
+        if from_note && promoter_core::trailers::has_ci(&hist, UNBLOCKED_AT) {
             return Ok(true);
         }
         hist.insert(UNBLOCKED_AT.into(), vec![fmt_time(at)]);
@@ -1080,9 +1085,23 @@ mod tests {
     }
     #[test]
     fn meta_parse() {
-        let m: MetaFile = serde_json::from_str(r#"{"drySha":"abc","date":"2026-01-02T03:04:05+01:00","x":1}"#).unwrap();
+        let pm = |t: &str| promoter_core::jsonci::from_str::<MetaFile>(t, META_FIELDS);
+        let m: MetaFile = pm(r#"{"drySha":"abc","date":"2026-01-02T03:04:05+01:00","x":1}"#).unwrap();
         assert_eq!(m.date.map(fmt_time).unwrap(), "2026-01-02T02:04:05Z");
-        assert!(serde_json::from_str::<MetaFile>(r#"{"date":""}"#).is_err());
-        assert!(serde_json::from_str::<MetaFile>(r#"{"date":null}"#).unwrap().date.is_none());
+        assert!(pm(r#"{"date":""}"#).is_err());
+        assert!(pm(r#"{"date":null}"#).unwrap().date.is_none());
+        // C-63
+        assert_eq!(pm(r#"{"drySHA":"x"}"#).unwrap().dry_sha.as_deref(), Some("x"));
+        assert_eq!(pm(r#"{"drySha":"a","DRYSHA":"b"}"#).unwrap().dry_sha.as_deref(), Some("b"));
+        let m = pm(r#"{"DrySha":"d","References":[{"Commit":{"SHA":"s","RepoUrl":"u","Date":"2026-01-02T03:04:05Z"}}]}"#).unwrap();
+        let c = m.references.unwrap().remove(0).commit.unwrap();
+        assert_eq!((m.dry_sha.as_deref(), c.sha.as_deref(), c.repo_url.as_deref()), (Some("d"), Some("s"), Some("u")));
+        assert!(c.date.is_some());
+    }
+    #[test]
+    fn history_note_ci() {
+        let t = parse_history_note(r#"{"promoter-restored-from":["a"],"PROMOTER-RESTORED-FROM":["b"]}"#).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(first(&t, RESTORED_FROM), Some("b"));
     }
 }

@@ -57,9 +57,11 @@ func setInstanceIDLabel(obj metav1.Object, instanceID string) {
 
 func patchInstanceIDLabel(ctx context.Context, cl client.Client, obj client.Object, instanceID string) {
 	key := types.NamespacedName{Name: obj.GetName(), Namespace: obj.GetNamespace()}
+	Expect(cl.Get(ctx, key, obj)).To(Succeed())
+	// Take the patch base after the Get: a base from before it made the merge patch carry the fresh
+	// resourceVersion, so any write by the controller between Get and Patch failed it with a Conflict.
 	baseObj, ok := obj.DeepCopyObject().(client.Object)
 	Expect(ok).To(BeTrue())
-	Expect(cl.Get(ctx, key, obj)).To(Succeed())
 	setInstanceIDLabel(obj, instanceID)
 	Expect(cl.Patch(ctx, obj, client.MergeFrom(baseObj))).To(Succeed())
 }
