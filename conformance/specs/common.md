@@ -258,7 +258,7 @@ Kubernetes conditions (`type`, `status`, `reason`, `message`, `observedGeneratio
   | `pullrequest.promoter.argoproj.io/finalizer` | PullRequest | `pull-request.md` |
   | `changetransferpolicy.promoter.argoproj.io/finalizer` | ChangeTransferPolicy | `change-transfer-policy.md` |
   | `changetransferpolicy.promoter.argoproj.io/pullrequest-finalizer` | PullRequest | `change-transfer-policy.md` |
-  | `restoreactivecommit.promoter.argoproj.io/finalizer` | as its spec says | `restore-active-commit.md` |
+  | `restoreactivecommit.promoter.argoproj.io/finalizer` | RestoreActiveCommit | `restore-active-commit.md` (RAC-2, RAC-3) |
 
   The program MUST NOT remove finalizers it does not own.
 - **C-55** *Deletion with dependents.* Some kinds (ScmProvider, ClusterScmProvider, GitRepository) have a
@@ -297,9 +297,19 @@ Kubernetes conditions (`type`, `status`, `reason`, `message`, `observedGeneratio
 
   Examples: `1h0m0s`, `24h0m0s`, `1h30m0s`, `2m5s`, `10s`, `1.5s`, `59m59.25s`, `0s`.
 
+## Quoted strings
+
+- **C-62** Where a message shows `"<x>"` and the spec calls it a *quoted* (or *Go-quoted*) string, `<x>` is
+  written as a double-quoted string literal: `"` becomes `\"`, `\` becomes `\\`, the control characters
+  U+0007–U+000D become `\a \b \t \n \v \f \r`, other non-printable characters become `\xNN` (below U+0080) or
+  `\uNNNN` / `\UNNNNNNNN`, and every other character (including non-ASCII letters) is kept as is. Names allowed
+  by the CRDs (branches, object names, keys) contain none of the escaped characters, so in practice the result is
+  `<x>` between double quotes.
+
 ## Remote clusters
 
-ArgoCDCommitStatus (`argocd-commit-status.md`, ACS-1 to ACS-3) reads Argo CD Applications from other clusters.
+ArgoCDCommitStatus (`argocd-commit-status.md`) reads Argo CD Applications from other clusters. This section is
+the one definition of how clusters are found; `argocd-commit-status.md` ACS-1 to ACS-3 refer to it.
 
 - **C-70** A *kubeconfig Secret* is a Secret in the controller namespace with the label
   `sigs.k8s.io/multicluster-runtime-kubeconfig: "true"` and a non-empty data key `kubeconfig` holding a
@@ -344,7 +354,8 @@ credentials for an object `O` in namespace `N` the same way.
 
   The feature spec says what prefix the evaluation error puts in front.
 - **C-83** A ClusterScmProvider with `spec.azureDevOps.workloadIdentity` has no Secret; resolution succeeds with
-  empty credentials. Which Secret keys each provider type needs is in `scm-provider.md`.
+  empty credentials. Which Secret keys each provider type needs, and the errors when they are missing, are in
+  `scm.md` (SCM-5, SCM-6) and `git.md` (GIT-5, GIT-7).
 - **C-84** The program MUST NOT change Secrets except their `metadata.finalizers` (`scm-provider.md`). It MUST
   NOT create or delete Secrets.
 

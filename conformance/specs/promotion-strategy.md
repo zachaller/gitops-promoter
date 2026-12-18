@@ -109,7 +109,10 @@ To *evaluate* a PS `P` in namespace `N`:
   2. Set `branch` = `C.spec.activeBranch` (equal to `B`).
   3. Set `active` = `C.status.active`, `proposed` = `C.status.proposed`, and `pullRequest` =
      `C.status.pullRequest` (all three copied whole, including `note`, `commitStatuses` and `references`;
-     `pullRequest` is left out when `C.status.pullRequest` is absent).
+     `pullRequest` is left out when `C.status.pullRequest` is absent). What the commit-metadata fields hold is
+     `change-transfer-policy.md` CTP-21: in particular `active.hydrated.body` is the active commit's body with the
+     promoter's own trailer lines removed, `proposed.hydrated.body` is the proposed commit's body unchanged,
+     `*.hydrated` has no `repoURL` or `references`, and `*.dry` is read from the `hydrator.metadata` file.
   4. `lastHealthyDryShas`: keep the value carried over in step 1, cut to its first 10 entries. The program
      never adds entries.
 
@@ -148,7 +151,7 @@ To *evaluate* a PS `P` in namespace `N`:
 ## Nudging CTPs that lag behind
 
 Hydrators may record "hydration of dry commit X is done" as a git note on the proposed branch's commit
-(`refs/notes/hydrator.metadata`, see `git.md`). SCMs send no webhook when a note is pushed, so a CTP may
+(`refs/notes/hydrator.metadata`, `git.md` GIT-40 to GIT-43). SCMs send no webhook when a note is pushed, so a CTP may
 not notice a new note for a long time. The PS controller compares its CTPs and asks the laggards to
 re-evaluate.
 
@@ -165,7 +168,7 @@ re-evaluate.
      If no CTP has a non-empty effective dry SHA, stop here.
   3. A CTP is *out of sync* if its effective dry SHA differs from the target, or if `P` is note-based and its
      note SHA is empty. Otherwise it is *in sync*.
-  4. Each out-of-sync CTP MUST be evaluated again (`change-transfer-policy.md`, CTP-75) soon, normally
+  4. Each out-of-sync CTP MUST be evaluated again (`change-transfer-policy.md` CTP-75), without being changed, soon, normally
      within a few seconds. While it stays out of sync with the same (effective dry SHA, target) pair, it MUST
      be evaluated again at least every 15 seconds, also when nothing else changes. Once it is in sync, or the
      pair changes, the old cadence stops (a changed pair starts a new one at once).

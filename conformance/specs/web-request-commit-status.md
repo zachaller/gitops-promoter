@@ -7,7 +7,7 @@ decide the phase. Requests are sent either on a fixed interval (*polling*) or wh
 context*), or once for the whole PromotionStrategy, with one shared request (*promotionstrategy context*).
 
 All rules in `common.md` and in `commit-status.md` (GATE-*, TPL-*, EXPR-*) apply. Templates use the language of
-`change-transfer-policy.md` CTP-T2 with the additions of TPL-*. Schemas:
+`commit-status.md` TPL-1 to TPL-9. Schemas:
 `config/crd/bases/promoter.argoproj.io_webrequestcommitstatuses.yaml`, `..._promotionstrategies.yaml`,
 `..._commitstatuses.yaml`.
 
@@ -219,7 +219,7 @@ To *evaluate* a WRCS `W` in namespace `N`:
      `TriggerVariables` and the function `urlValuesEncode`. It MUST return a map, which becomes
      `HTTPRequestVariables`.
      - `urlValuesEncode(m)` turns each value into text, sorts by key, and joins `key=value` pairs with `&`. Keys and
-       values are encoded as in `urlQueryEscape`. Example: `urlValuesEncode({"q": "hello world", "limit": "25"})`
+       values are encoded as in `urlQueryEscape` (TPL-9). Example: `urlValuesEncode({"q": "hello world", "limit": "25"})`
        → `limit=25&q=hello+world`.
   2. Render the request templates (WRCS-43) with `D` plus `TriggerVariables` and `HTTPRequestVariables`.
      `SuccessVariables` is nil here.
@@ -291,7 +291,7 @@ To *evaluate* a WRCS `W` in namespace `N`:
   | Variable | Value |
   | --- | --- |
   | `Branch`, `Phase` | strings, WRCS-12 / WRCS-33 |
-  | `PromotionStrategy` | the PS object (field names as CTP-T2), e.g. `PromotionStrategy.Status.Environments`, `PromotionStrategy.Name` |
+  | `PromotionStrategy` | the PS object (field names as TPL-7), e.g. `PromotionStrategy.Status.Environments`, `PromotionStrategy.Name` |
   | `WebRequestCommitStatus` | `W` |
   | `NamespaceMetadata` | object with `Labels` and `Annotations` (maps of strings; a missing key gives `""`) |
   | `TriggerOutput`, `ResponseOutput`, `SuccessOutput` | maps from the previous status (JSON values: numbers are floats), or nil |
@@ -346,7 +346,7 @@ To *evaluate* a WRCS `W` in namespace `N`:
   An unparsable `ca.crt` is an error.
 - **WRCS-66** `scm` (`scm: {}`): use the credentials of the provider of the PS's GitRepository
   (`PS.spec.gitRepositoryRef.name`), and send them as `scm.md` SCM-5 sends them on API calls:
-  - GitHub: an installation token for the repository owner (`scm-github.md`), on every request, including
+  - GitHub: an installation token for the repository owner (`scm-github.md` GH-5 to GH-8), on every request, including
     redirects;
   - GitLab: `Private-Token`;
   - Gitea/Forgejo: `token` or Basic;

@@ -36,7 +36,7 @@ into SCM pull requests; this file says what the CTP writes into them.
 | CommitStatus | read only | `metadata.labels["promoter.argoproj.io/commit-status"]`, `spec.sha`, `spec.phase`, `spec.url`, `spec.description` |
 | RestoreActiveCommit | create, delete; read | `spec.promotionStrategyRef.name`, `spec.branch`, `spec.sha`, `status.activeSha`, `status.restoredFrom`, `metadata.deletionTimestamp` |
 | PromotionStrategy | read only | the whole object (template data, CTP-T2) |
-| GitRepository, ScmProvider, ClusterScmProvider, Secret | read only | as `git-repository.md` and `scm-provider.md` say, to reach the repository |
+| GitRepository, ScmProvider, ClusterScmProvider, Secret | read only | as `common.md` C-80 to C-84 say, to reach the repository |
 | ControllerConfiguration | read only | `spec.instanceID`, `spec.changeTransferPolicy.workQueue.requeueDuration`, `spec.pullRequest.template` |
 
 ## Terms
@@ -54,7 +54,7 @@ into SCM pull requests; this file says what the CTP writes into them.
 | *RACs for C* | RestoreActiveCommits in `N` that are not Terminating and whose CTP name for (`spec.promotionStrategyRef.name`, `spec.branch`) is `C.metadata.name` (PS-20 naming: `SafeName(psName + "-" + branch)`). Ones with an empty `promotionStrategyRef.name` or `branch` select no CTP. |
 | *CTP-on-PR finalizer* | `changetransferpolicy.promoter.argoproj.io/pullrequest-finalizer` |
 | *cleanup finalizer* | `changetransferpolicy.promoter.argoproj.io/finalizer` (on the CTP itself) |
-| *Finalized* PR | As in `pull-request.md`: `status.id` empty; or `status.state` is `closed` or `unknown`; or `status.state` is `merged` and `status.mergedTargetSha` is non-empty. |
+| *Finalized* PR | As in `pull-request.md` (Terms): `status.id` empty; or `status.state` is `closed` or `unknown`; or `status.state` is `merged` and `status.mergedTargetSha` is non-empty. |
 | *field manager* | `promoter.argoproj.io/changetransferpolicy-controller` |
 
 ## Finalizer and deletion
@@ -83,7 +83,8 @@ To *evaluate* a CTP `C`, after CTP-1 to CTP-3:
 - **CTP-10** Check the instance ID (rule C-25). On drift the evaluation fails.
 - **CTP-11** Create or update the ChangeTransferPolicyHistory (CTP-15).
 - **CTP-12** Get access to the repository named by `C.spec.gitRepositoryRef.name` in `N` and bring the local
-  copy up to date, including both notes refs (`git.md`). Errors (each followed by `: <cause>`):
+  copy up to date, including both notes refs (`git.md` GIT-5, GIT-10, GIT-41, GIT-51). Errors (each followed by
+  `: <cause>`; for the first, `<cause>` is a `common.md` C-82 description):
   `failed to get ScmProvider and secret for repo "<repo>"`, `failed to create git auth provider for ScmProvider
   "<provider name>"`, `failed to get GitRepository`, `failed to clone repo "<repo>"`, `failed to fetch git notes`.
 - **CTP-13** Handle a PullRequest that is being deleted (CTP-30). Error: `failed to handle PR finalizer removal: <cause>`.
@@ -145,7 +146,13 @@ To *evaluate* a CTP `C`, after CTP-1 to CTP-3:
     `Promoter-merge-commit-snapshot-mismatch`, `Promoter-restored-from`, `Promoter-restore-unblocked-at`
     (plain prefix match, case-sensitive); the remaining lines are joined with `\n` and trimmed of surrounding
     white space.
-  - `status.proposed.hydrated` = commit metadata of `pSha`, body unchanged.
+  - `status.proposed.hydrated` = commit metadata of `pSha`, body unchanged (trailer lines included).
+  - The `hydrated` objects therefore have exactly `sha`, `commitTime`, `author` (name only), `subject` and `body`;
+    `repoURL` and `references` are never set on them. The `dry` objects have the fields of GIT-22 (`sha`,
+    `commitTime`, `repoURL`, `author`, `subject`, `body`, `references`), copied from the metadata file without
+    any trailer stripping. `promotion-strategy.md` PS-30 copies these objects unchanged into
+    `PromotionStrategy.status.environments[].active` / `.proposed`, which is where `git-commit-status.md` (GCS-10)
+    and the other gates read them.
   - `status.proposed.note` = `{drySha: <d>}` where `<d>` is the dry SHA of the hydrator note found for `pSha`
     with expected dry SHA `status.proposed.dry.sha` (`git.md` GIT-42: the tip's own note, else a first-parent walk
     of at most 32 commits). Left out when no note is found, also when an earlier evaluation had set it.
@@ -362,41 +369,30 @@ trailers) has `Promoter-restored-from`. It is *unblocked* when its note has `Pro
 
 ## Templates
 
-This section is shared: other specs (for example the web request commit status) use the same template language
-and function set.
+The template language (syntax, functions, field names, printing, errors) is defined once, in `commit-status.md`
+Part 3 (TPL-1 to TPL-10). This section says which templates the CTP renders and with what data.
 
 - **CTP-T1** Title, description and commit message come from the ControllerConfiguration's
   `spec.pullRequest.template.title`, `.description` and `.commitMessage` (read fresh, rule C-11). Each is rendered
   with the data of CTP-T2. The rendered commit message has trailing `\n` characters removed; an empty
   `commitMessage` template renders as empty. Title and description are used exactly as rendered.
-- **CTP-T2** *Language and data.* Templates use Go `text/template` syntax and semantics (actions `{{ }}`, `-`
-  trimming, `if`/`with`/`range`/`else`, variables, pipelines, the built-in functions `and`, `or`, `not`, `len`,
-  `index`, `print`, `printf`, `println`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `html`, `js`, `urlquery`, `call`,
-  `slice`). A missing map key renders as `<no value>`; a field that does not exist on an object is an execution
-  error. The functions are the "generic" function map of the sprig template library as packaged by
-  `github.com/go-task/slim-sprig/v3`, **minus** `env`, `expandenv` and `getHostByName`, **plus**
-  `urlQueryEscape` (Go's `url.QueryEscape`: spaces become `+`). Examples: `trunc 5 "abcdefg"` → `abcde`,
-  `trimSuffix "/" "https://x/"` → `https://x`, `replace "|" "\\|" "a|b"` → `a\|b`, `upper`, `lower`,
-  `default`, `quote`, `join`, `split`, `toJson`, `b64enc`, `sha256sum`, `now`, `date`, `list`, `dict`, `has`.
-
-  The data is a map with two keys:
+- **CTP-T2** *Data.* Templates use the language of `commit-status.md` TPL-1 to TPL-9, without options (TPL-4).
+  The data root is a map with two keys:
   - `ChangeTransferPolicy`: the CTP being evaluated, with the status computed in this evaluation;
   - `PromotionStrategy`: the owning PS as stored, or a nil object when there is none. A nil object is false in
-    `if`/`with`, and reading a field of it (`{{ .PromotionStrategy.Name }}`) is an execution error (see Notes).
+    `if`/`with`, and reading a field of it (`{{ .PromotionStrategy.Name }}`) is an execution error (TPL-3; see
+    Notes).
 
-  Objects are reached by *Go field names*: the JSON field name with its first letter upper-cased, with these
-  exceptions: `gitRepositoryRef` → `RepositoryReference`, `id` → `ID`, `prCreationTime` → `PRCreationTime`,
-  `prMergeTime` → `PRMergeTime`. Metadata fields are reached directly on the object: `.Name`, `.Namespace`,
-  `.Labels`, `.Annotations`, `.UID`, `.Generation` (not `.Metadata.Name`). Examples:
+  Objects are reached by the field names of TPL-7. Examples:
   `.ChangeTransferPolicy.Spec.ActiveBranch`, `.ChangeTransferPolicy.Status.Proposed.Dry.Sha`,
   `.ChangeTransferPolicy.Status.Active.Dry.RepoURL`, `.ChangeTransferPolicy.Status.Proposed.Dry.References`
   (each element has `.Commit` with `.Sha`, `.RepoURL`, `.Subject`, `.Body`, `.Author`, `.Date`),
   `.ChangeTransferPolicy.Status.PullRequest.ID`, `.PromotionStrategy.Status.Environments` (elements with
-  `.Branch`, `.Active`, `.Proposed`, `.PullRequest`, with `.PullRequest.Url`). Absent optional values are the
-  zero value: empty string, `false`, 0, empty list, nil pointer. A time value prints as Go's `time.Time`
-  default format, for example `2026-01-02 03:04:05 +0000 UTC`.
-- **CTP-T3** Errors: a template that does not parse gives `failed to parse template: <cause>`; one that fails
-  while running gives `failed to execute template: <cause>`. These are wrapped as
+  `.Branch`, `.Active`, `.Proposed`, `.PullRequest`, with `.PullRequest.Url`). A time value prints as TPL-5, for
+  example `2026-01-02 03:04:05 +0000 UTC`.
+- **CTP-T3** Errors: a template that does not parse or fails while running gives the errors of
+  `commit-status.md` TPL-6 (`failed to parse template: <cause>`, `failed to execute template: <cause>`). These are
+  wrapped as
   `failed to template pull request: failed to render pull request title template: <...>` (or `... description
   template: <...>`) and `failed to template pull request commit message: failed to render pull request commit
   message template: <...>`. The step error of CTP-19 is added in front.
@@ -411,17 +407,17 @@ and function set.
 ## Pull request labels expression
 
 - **CTP-L1** When `C.spec.pullRequest.labels.expression` is non-empty, evaluate it with the expression language
-  of `github.com/expr-lang/expr` (the same language other specs use for expressions). The environment has three
-  variables, typed so that unknown fields are a compile error: `Spec` (`C.spec`), `Status` (`C.status` as
-  computed in this evaluation) and `PromotionStrategy` (the owning PS, or nil). Field names follow CTP-T2 (Go
-  field names), for example `Status.Proposed.CommitStatuses`, `Spec.ProposedCommitStatuses[0].Key`,
+  of `commit-status.md` Part 4 (EXPR-1 to EXPR-22; the one definition). The environment is *typed* (EXPR-21), so
+  unknown variables and fields are compile errors, and has three variables: `Spec` (`C.spec`), `Status`
+  (`C.status` as computed in this evaluation) and `PromotionStrategy` (the owning PS, or nil). Field names follow
+  `commit-status.md` TPL-7 (Go field names), for example `Status.Proposed.CommitStatuses`, `Spec.ProposedCommitStatuses[0].Key`,
   `PromotionStrategy.Name`. The result MUST be a list whose elements are all strings. It is then validated, in
   this order:
   1. at most 10 elements: `at most 10 labels allowed, got <n>`;
   2. for each element at index `i`, in order: empty → `label at index <i> must not be empty`; more than 50
      Unicode characters → `label "<l>" exceeds maximum length of 50 characters`; contains `\n`, `\r` or NUL →
      `label "<l>" contains invalid characters (newlines and NUL are not allowed)`; equal to an earlier element →
-     `duplicate label "<l>"`. (`"<l>"` is the label as a Go-quoted string.)
+     `duplicate label "<l>"`. (`"<l>"` is the label as a quoted string, `common.md` C-62.)
 
   Examples: `['lgtm', 'approved']` → those two; `len(Status.Proposed.CommitStatuses) > 0 &&
   all(Status.Proposed.CommitStatuses, {.Phase == 'success'}) ? ['lgtm', 'approved'] : []` → the two labels
@@ -430,7 +426,7 @@ and function set.
 - **CTP-L2** Errors, each prefixed by `failed to evaluate pull request labels: failed to evaluate pull request
   labels expression: `:
   - does not compile: `failed to compile expression: <cause>`;
-  - fails at run time (for example an index out of range): `failed to evaluate expression: <cause>`;
+  - fails at run time (for example an index out of range, EXPR-19): `failed to evaluate expression: <cause>`;
   - result not a list: `expression must return []string, got <type>`, where `<type>` is `<nil>` for nil,
     `string`, `bool`, `int`, `float64`, `map[string]interface {}` and so on (Go type names);
   - an element not a string: `expression must return []string, got <type> at index <i>`;
@@ -454,7 +450,8 @@ All Events are about `C`. The action column is for Event APIs that carry one; it
   | `PullRequestCreated` | Normal | `Pull Request <pr name> created` | `CreatingPullRequest` | CTP-50 |
   | `PullRequestMerged` | Normal | `Pull Request <pr name> merged` | `MergingPullRequest` | CTP-55 |
 
-  (`"<x>"` is a Go-quoted string. `MissingProposedHydratorMetadata` gives the proposed hydrated SHA as computed.)
+  (`"<x>"` is a quoted string, `common.md` C-62. `MissingProposedHydratorMetadata` gives the proposed hydrated SHA
+  as computed.)
 - **CTP-61** *Promotion lifecycle.* Compare `prev` = the status stored when this evaluation started with `cur` =
   the status computed by CTP-20 to CTP-28 (only when that computation succeeded). Let `pending(s)` =
   `s.proposed.dry.sha` non-empty and ≠ `s.active.dry.sha`. Let `new` = `pending(cur)` and (not `pending(prev)`
@@ -491,8 +488,11 @@ All Events are about `C`. The action column is for Event APIs that carry one; it
 - **CTP-73** Evaluate `C` soon after its ChangeTransferPolicyHistory is deleted (so CTP-15 recreates it).
 - **CTP-74** Evaluate `C` soon after a RestoreActiveCommit that selects `C` (Terms, *RACs for C*, ignoring
   Terminating) is created or deleted, or its `status.restoredFrom` or `status.blockedDrySha` changes.
-- **CTP-75** Evaluate `C` when the webhook receiver asks for it (`webhook-receiver.md`), when the PS controller
-  nudges it (`promotion-strategy.md`, PS-50), and as CTP-18 and CTP-28 say.
+- **CTP-75** Evaluate `C` when the webhook receiver asks for it (`webhook-receiver.md` WH-21, WH-22: within 5
+  seconds, without any change to `C`; the receiver writes no annotation or other field), when the PS controller
+  nudges it (`promotion-strategy.md` PS-50, also without changing `C`), and as CTP-18 and CTP-28 say. These
+  triggers are independent of CTP-70: an annotation change made by a user or tool (the suite sets one to force an
+  evaluation) triggers an evaluation by CTP-70, not by the receiver.
 - **CTP-76** After a successful evaluation, evaluate `C` again after the ControllerConfiguration's current
   `spec.changeTransferPolicy.workQueue.requeueDuration` (rule C-11), except after CTP-18. If that value cannot be
   read the evaluation fails with `failed to get global promotion configuration: <cause>`. It MAY evaluate more

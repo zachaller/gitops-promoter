@@ -6,8 +6,9 @@ Other specs say *when* these things happen (for example `change-transfer-policy.
 conflict, `restore-active-commit.md` when to restore). This file says *what* happens on the wire and in the
 repository.
 
-All rules in `common.md` apply. Credentials come from the ScmProvider and Secret described in `scm-provider.md`;
-`scm.md` (section "Credentials") lists, per provider, which Secret keys are used for git.
+All rules in `common.md` apply. Credentials come from the ScmProvider and Secret found as `common.md` C-80 to C-84
+say; `scm.md` (section "Credentials", SCM-5) lists, per provider, which Secret keys exist, and GIT-5 below says
+which of them git uses.
 
 The controller may use the `git` command-line tool or a git library. Either is fine, as long as the repository
 contents, refs and notes it produces are the ones given here and it talks to the server over smart HTTP(S) with
@@ -31,8 +32,8 @@ the credentials given here.
 
   The same URL, with a trailing `.git` removed, is the *web repo URL* used in commit metadata (GIT-31).
 - **GIT-2** The controller MUST trust the certificate authorities in the PEM file named by the environment
-  variable `GIT_SSL_CAINFO` for git traffic, and those in `SSL_CERT_FILE` for its own HTTPS clients (SCM APIs),
-  in addition to or instead of the system roots. The suite starts the controller with both set to the CA that
+  variable `GIT_SSL_CAINFO` for git traffic, in addition to or instead of the system roots (`SSL_CERT_FILE`, for
+  its own HTTPS clients such as SCM APIs, is `common.md` C-8). The suite starts the controller with both set to the CA that
   signs the fake SCM server's certificate. If the controller runs `git` as a child process, it MUST pass on
   `GIT_SSL_CAINFO`, `SSL_CERT_FILE`, `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`, `NO_PROXY` and
   `no_proxy` when they are set.
@@ -45,7 +46,7 @@ the credentials given here.
 
   | Provider | Basic user | Basic password | Extra header |
   | --- | --- | --- | --- |
-  | GitHub | `git` | a GitHub App installation token (`scm-github.md`, "Authentication") | none |
+  | GitHub | `git` | a GitHub App installation token (`scm-github.md` GH-5 to GH-8) | none |
   | GitLab | `oauth2` | Secret `token` | none |
   | Azure DevOps (token) | `git` | Secret `token` | none |
   | Azure DevOps (workload identity) | `git` | empty | `Authorization: Bearer <Entra ID token>` (GIT-6) |
@@ -59,7 +60,8 @@ the credentials given here.
   server accepts a Bitbucket Data Center token as a bearer header, or as Basic auth only with user name
   `bitbucketdatacenter-user`, so the header is what makes `x-token-auth` work there.
 - **GIT-7** For Bitbucket Data Center, if the Secret has no `token` and lacks `username` or `password`, every git
-  operation fails with `secret "<secret name>" must contain either 'token' or both 'username' and 'password'`.
+  operation fails with `secret "<secret name>" must contain either 'token' or both 'username' and 'password'` (the
+  same text as the API client's, `scm.md` SCM-6).
 
 ## Clones and identities
 
@@ -80,7 +82,7 @@ the credentials given here.
   the current evaluation. The controller MAY use `ls-remote` first and skip the fetch when it already has that
   commit; it MUST NOT use a tip older than the current evaluation.
 - **GIT-13** *Several branch tips at once* (used by gates that only need SHAs, for example
-  `argocd-commit-status.md`): the controller asks the server for exactly the refs `refs/heads/<B>` (exact
+  `argocd-commit-status.md` ACS-17): the controller asks the server for exactly the refs `refs/heads/<B>` (exact
   full-name match; `environment/production` MUST NOT match `team/environment/production`). If any requested
   branch is missing, the read fails with
 
@@ -166,10 +168,10 @@ The hydrator (for example Argo CD's source hydrator) writes a JSON file into eac
 
   | Key | Written by |
   | --- | --- |
-  | `Sha-dry-active`, `Sha-dry-proposed`, `Sha-hydrated-active`, `Sha-hydrated-proposed` | change-transfer-policy.md (PR commit message) |
-  | `Commit-status-active-<key>`, `Commit-status-proposed-<key>` | change-transfer-policy.md |
-  | `Pull-request-id`, `Pull-request-url`, `Pull-request-source-branch`, `Pull-request-target-branch`, `Pull-request-creation-time` | change-transfer-policy.md |
-  | `Pull-request-merge-time` | pull-request.md (added just before merging), and GIT-52 |
+  | `Sha-dry-active`, `Sha-dry-proposed`, `Sha-hydrated-active`, `Sha-hydrated-proposed` | change-transfer-policy.md CTP-49 (PR commit message) |
+  | `Commit-status-active-<key>-…`, `Commit-status-proposed-<key>-…` (suffixes `phase`, `url`, `description`) | change-transfer-policy.md CTP-49 |
+  | `Pull-request-id`, `Pull-request-url`, `Pull-request-source-branch`, `Pull-request-target-branch`, `Pull-request-creation-time` | change-transfer-policy.md CTP-49 |
+  | `Pull-request-merge-time` | pull-request.md PR-30 (added just before merging), and GIT-52 |
   | `Promoter-merge-commit-snapshot-mismatch` | GIT-52 (note only) |
   | `Promoter-restored-from` | GIT-70 (restore commit message and note) |
   | `Promoter-restore-unblocked-at` | GIT-75 (note only) |
@@ -197,7 +199,8 @@ commit's SHA (fan-out allowed) to a blob holding the note text.
   This finds the hydrator's note after the controller put a conflict-resolution merge (GIT-60) on top of a
   noted hydrated commit.
 - **GIT-43** Notes are read from the server's current notes ref in each evaluation that reads them (pushing a note
-  triggers no webhook; other specs re-evaluate periodically to notice them).
+  triggers no webhook; `change-transfer-policy.md` CTP-76 and `promotion-strategy.md` PS-50 re-evaluate to notice
+  them).
 
 ### Promotion history notes: `refs/notes/promoter.history`
 
@@ -213,7 +216,7 @@ commit's SHA (fan-out allowed) to a blob holding the note text.
   use the trailers of `C` (GIT-36) instead. A note that parses and lacks a key is used as is (the commit's
   trailers are not consulted for that key).
 - **GIT-52** *Writing the history note* for a merged promotion (when, and whether, is in
-  `change-transfer-policy.md` / `change-transfer-policy-history.md`): given merge commit `M` on the active branch
+  `change-transfer-policy.md` CTP-30 and CTP-31): given merge commit `M` on the active branch
   and the PR commit message `S` that was requested:
   1. If `M` already has a history note (GIT-51, not absent), do nothing.
   2. Let `T` = trailers of `S` (GIT-35). If `T` is empty, do nothing.
@@ -223,7 +226,7 @@ commit's SHA (fan-out allowed) to a blob holding the note text.
      is missing or malformed (GIT-23 is not an error here; any other read failure is). If `D` is non-empty and
      differs from the first `Sha-dry-proposed` value in `T` (or `T` has none): set `Sha-dry-proposed` to `[D]`;
      if `M` has two or more parents, set `Sha-hydrated-proposed` to `[<M's second parent>]`; set
-     `Promoter-merge-commit-snapshot-mismatch` to `["true"]`. (The Event for this case is in the CTP spec.)
+     `Promoter-merge-commit-snapshot-mismatch` to `["true"]`. (The Event for this case is `change-transfer-policy.md` CTP-31.)
   5. Write `T` as the note on `M` (GIT-53).
 - **GIT-53** *Writing a note* `N` on commit `C`: fetch the server's `refs/notes/promoter.history` (absent is fine),
   add or overwrite the note for `C` on top of it, and push it with a normal (fast-forward) push of
@@ -260,7 +263,7 @@ commit's SHA (fan-out allowed) to a blob holding the note text.
 
 ### Restore of the active branch
 
-`restore-active-commit.md` says when a restore is requested. Given active branch `A`, optional active path `X`
+`restore-active-commit.md` (RAC-8, RAC-41) says when a restore is requested. Given active branch `A`, optional active path `X`
 and target commit `R`:
 
 - **GIT-70** Steps, using the current server state of `A` (tip `T0`) and both notes refs:

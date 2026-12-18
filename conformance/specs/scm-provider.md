@@ -99,18 +99,11 @@ is still `Ready` `True`; the error shows up in the controllers that use it (C-82
 
 Exactly one provider block is set in `spec` (the CRD enforces this for ScmProvider, ClusterScmProvider and
 GitRepository). A GitRepository must set the same block as its provider (C-82, `wrong ScmProvider configured
-for Repository`). The Secret keys each block reads are below; how they are sent, and the errors when they are
-missing, are in `scm.md` (SCM-5, SCM-6) and `git.md`. Those errors come from the controllers that use the
-provider, never from this one.
-
-| Block | Secret keys |
-| --- | --- |
-| `github` | `githubAppPrivateKey`; the app and installation IDs are in `spec.github` |
-| `gitlab`, `bitbucketCloud` | `token` |
-| `gitea`, `forgejo` | `token`, or `username` and `password` (not both) |
-| `bitbucketDataCenter` | `token`, else `username` and `password` |
-| `azureDevOps` | `token`; none with `spec.azureDevOps.workloadIdentity` (ClusterScmProvider only, C-83) |
-| `fake` | none (the suite's test provider) |
+for Repository`). The Secret keys each block reads, how they are sent, and the errors when they are missing are
+defined in `scm.md` SCM-5 and SCM-6 (API) and `git.md` GIT-5 and GIT-7 (git). Those errors come from the
+controllers that use the provider, never from this one. (The `fake` block, used only by the original's unit
+tests, reads no keys.) An Azure DevOps ClusterScmProvider with `spec.azureDevOps.workloadIdentity` has no Secret
+(C-83).
 
 ## Resolution by other controllers
 

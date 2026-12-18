@@ -4,9 +4,9 @@ A `ChangeTransferPolicyHistory` (CTPH) lists the most recent promotions of one e
 on the active branch's first-parent line, newest first, at most 20. Each entry says which pull request
 promoted the commit, which proposed commit it came from, and which commit statuses were reported at the time.
 The data comes from git only: promotion-history notes (`refs/notes/promoter.history`) and, where a commit has
-no note, the trailers in its commit message (`git.md`). The ChangeTransferPolicy controller creates and owns
+no note, the trailers in its commit message (`git.md` GIT-50, GIT-51). The ChangeTransferPolicy controller creates and owns
 the CTPH (`change-transfer-policy.md`, CTP-15) and writes the notes (CTP-31); restores write them too
-(`restore-active-commit.md`).
+(`restore-active-commit.md` RAC-41, `git.md` GIT-70).
 
 All rules in `common.md` apply. Schemas: `config/crd/bases/promoter.argoproj.io_changetransferpolicyhistories.yaml`,
 `..._changetransferpolicies.yaml`, `..._restoreactivecommits.yaml`, `..._controllerconfigurations.yaml`.
@@ -24,7 +24,7 @@ All rules in `common.md` apply. Schemas: `config/crd/bases/promoter.argoproj.io_
 ## Evaluation
 
 To *evaluate* a CTPH `H` in namespace `N`, with `A` = `H.spec.activeBranch` and the *metadata path* as in
-`change-transfer-policy.md` (Terms) for `H.spec.activePath`:
+`change-transfer-policy.md` (Terms) for `H.spec.activePath` (`git.md` GIT-20):
 
 - **CTPH-1** If `H` no longer exists, do nothing. (There is no finalizer; a Terminating `H` is evaluated like any
   other.)
@@ -38,7 +38,7 @@ To *evaluate* a CTPH `H` in namespace `N`, with `A` = `H.spec.activeBranch` and 
 - **CTPH-5** Read the tip `T` of `A` from the remote. Error: `failed to get SHA for active branch "<A>": <cause>`.
 - **CTPH-6** *Skip.* If `status.history` is non-empty and its first entry has a `pullRequest` with a non-empty
   `id`, `pullRequest.mergedTargetSha` = `T` and `active.hydrated.sha` = `T`, and the remote
-  `refs/notes/promoter.history` is the same as the copy this process last fetched (`git.md`), then leave
+  `refs/notes/promoter.history` is the same as the copy this process last fetched (`git.md` GIT-50), then leave
   `status.history` as it is (the evaluation succeeds). Otherwise go on. (This is an optimisation; an
   implementation MAY always rebuild, since the result is the same.)
 - **CTPH-7** Build the history (CTPH-10) and set `status.history` to it. Error: `failed to calculate history for
@@ -49,7 +49,7 @@ To *evaluate* a CTPH `H` in namespace `N`, with `A` = `H.spec.activeBranch` and 
 ## Building the history
 
 - **CTPH-10** Fetch both notes refs (`failed to fetch git notes: <cause>`). List the first-parent commits of the
-  remote-tracking `A` (`git.md`), starting at the tip, at most 20 (`failed to get rev-list commit history for
+  remote-tracking `A` (`git.md` GIT-12), starting at the tip, at most 20 (`failed to get rev-list commit history for
   active branch "<A>": <cause>`). Call this list `L`, newest first.
 - **CTPH-11** *Trailers of a commit `c`.* The history of `c` (`git.md` GIT-51): its promotion-history note if it
   is not absent, otherwise the trailers of its commit message (GIT-36). The *first value* of a key is its first list element, or empty.
@@ -87,7 +87,7 @@ To *evaluate* a CTPH `H` in namespace `N`, with `A` = `H.spec.activeBranch` and 
   - `restoreUnblockedAt`: `v("Promoter-restore-unblocked-at")` parsed as RFC 3339; left out if absent or
     unparsable.
 
-  A restore commit (`restore-active-commit.md`) carries a copy of the trailers of the commit it restored plus
+  A restore commit (`git.md` GIT-70) carries a copy of the trailers of the commit it restored plus
   `Promoter-restored-from`, so its entry repeats that commit's pull request and proposed data.
 - **CTPH-15** *Keys under a prefix.* Take every trailer key that starts with the prefix. Remove the prefix. If
   the rest is empty, ignore it. Split the rest on `-`; if there is only one part, ignore it. Otherwise the key is

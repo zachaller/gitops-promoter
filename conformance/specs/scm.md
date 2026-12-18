@@ -15,7 +15,7 @@ file, under section titles that match the ones here:
 
 Git traffic (clone, fetch, push, notes) is in `git.md`. When each operation is called is in the controller
 specs (`pull-request.md`, `commit-status.md`, ...). How the controller finds the ScmProvider, GitRepository and
-Secret is in `scm-provider.md` and `pull-request.md` (PR-1, PR-2). The `fake` provider block is for unit tests
+Secret, and the error texts when that fails, is in `common.md` C-80 to C-84. The `fake` provider block is for unit tests
 of the original only; the conformance suite always uses one of the providers above, served by the fake SCM
 server in `test/scmserver`.
 
@@ -31,18 +31,19 @@ All rules in `common.md` apply.
 - **SCM-2** The provider `domain` is a host name, optionally with `:<port>`, without scheme or path. All API and
   git traffic uses `https://`. The fake SCM server serves every provider on its own `domain`; the suite puts
   that value into the ScmProvider.
-- **SCM-3** HTTPS clients MUST trust the CA file named by `SSL_CERT_FILE` (git.md GIT-2).
+- **SCM-3** HTTPS clients MUST trust the CA file named by `SSL_CERT_FILE` (`common.md` C-8; git: `git.md` GIT-2).
 
 ## Credentials
 
-The Secret is the one named by the provider's `spec.secretRef` (`scm-provider.md`). Keys are read from
+The Secret is the one named by the provider's `spec.secretRef` (`common.md` C-80, C-83). This section is the one
+definition of the Secret keys each provider reads (`scm-provider.md` refers to it). Keys are read from
 `Secret.data`. "Missing" means absent or empty.
 
 - **SCM-5** Keys used, and how they are sent on API calls (git: `git.md` GIT-5):
 
   | Provider | Secret keys | API authentication |
   | --- | --- | --- |
-  | GitHub | `githubAppPrivateKey` (PEM RSA private key of the GitHub App) | App JWT, then installation token (`scm-github.md`, "Authentication") |
+  | GitHub | `githubAppPrivateKey` (PEM RSA private key of the GitHub App) | App JWT, then installation token (`scm-github.md` GH-5 to GH-8) |
   | GitLab | `token` | header `Private-Token: <token>` |
   | Azure DevOps | `token` (personal access token), unless the ClusterScmProvider sets `azureDevOps.workloadIdentity` (then no Secret) | Basic auth with empty user and the token as password (`Authorization: Basic base64(":" + token)`); workload identity: `Authorization: Bearer <Entra ID token>` |
   | Bitbucket Cloud | `token` | `Authorization: Bearer <token>` |
@@ -59,7 +60,7 @@ The Secret is the one named by the provider's `spec.secretRef` (`scm-provider.md
   | Gitea, Forgejo | neither `token` nor both `username` and `password` | `missing token or user/password keys in the secret "<secret>"` |
   | Gitea, Forgejo | `token` and both `username`/`password` | `too many authentication methods in the secret "<secret>", choose one between token or user/password` |
   | Bitbucket Data Center | no `token` and not both `username`/`password` | `secret "<secret>" must contain either 'token' or both 'username' and 'password'` |
-  | GitHub | see `scm-github.md` "Authentication" | |
+  | GitHub | `githubAppPrivateKey` missing or not a PEM RSA key, or the App installation cannot be found | the installation lookup failure is `scm-github.md` GH-6's text; the others are implementation-defined (SHOULD name the App ID) |
 
   Other specs MAY wrap these texts in a prefix.
 
@@ -98,7 +99,7 @@ label names.
 
 - **SCM-20** Finds an **open** pull request in the repository whose source branch is exactly the source branch
   and whose target branch is exactly the target branch. Pull requests from forks MUST NOT match, even if the
-  fork's branch has the same name (GitHub: `scm-github.md`).
+  fork's branch has the same name (GitHub: `scm-github.md` GH-10, GH-11).
 - **SCM-21** If several open pull requests match, the result is the first match in the order the provider's
   list call returns them (provider files give the request). The suite does not depend on which one is chosen.
 - **SCM-22** Providers that report labels here: GitHub, GitLab, Gitea, Forgejo. Azure DevOps, Bitbucket Cloud

@@ -5,7 +5,8 @@ re-evaluates the ChangeTransferPolicy (CTP) whose branch was pushed to, so promo
 periodic evaluation. The receiver changes no objects itself.
 
 All rules in `common.md` apply. Schema used: `config/crd/bases/promoter.argoproj.io_changetransferpolicies.yaml`.
-What a CTP evaluation does is in `change-transfer-policy.md`.
+What a CTP evaluation does is in `change-transfer-policy.md` (CTP-10 to CTP-19b); how it is triggered is
+CTP-70 to CTP-75.
 
 ## Listening
 
@@ -75,6 +76,7 @@ For each request, in this order:
 - **WH-21** *Outcome.*
   - Exactly one CTP: trigger an evaluation of it. It MUST start within 5 seconds (or right after an evaluation of
     that CTP already running), even if nothing about the CTP changed and its periodic re-evaluation is far off.
+    The trigger does not change the CTP (no annotation or other write); see `change-transfer-policy.md` CTP-75.
   - Two or more CTPs: do nothing more for this request; no retry.
   - None, or the lookup failed (for example an API or cache error): schedule a deferred retry (WH-22).
 - **WH-22** *Deferred retry.* Repeat the lookup of WH-20 in the background with growing pauses: the first after

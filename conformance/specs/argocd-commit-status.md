@@ -15,7 +15,7 @@ ignored.
 | --- | --- | --- | --- |
 | ArgoCDCommitStatus | main cluster | read; write `status` | `spec.promotionStrategyRef.name`, `spec.applicationSelector`, `spec.key`, `spec.url.template`, `spec.url.options`, `spec.publishTo` |
 | PromotionStrategy | main cluster | read only | `spec.gitRepositoryRef.name`, `spec.environments[].branch` |
-| GitRepository, ScmProvider/ClusterScmProvider, Secret | main cluster | read only | to reach the repository with git (see `git-repository.md`, `scm-provider.md`) |
+| GitRepository, ScmProvider/ClusterScmProvider, Secret | main cluster | read only | to reach the repository with git (`common.md` C-80 to C-84) |
 | `Application` (`argoproj.io/v1alpha1`) | remote clusters, and the main cluster if enabled | read only | `metadata.namespace`, `metadata.name`, `metadata.labels`, `spec.sourceHydrator.drySource.repoURL`, `spec.sourceHydrator.syncSource.targetBranch`, `spec.source.repoURL`, `spec.source.targetRevision`, `status.health.status`, `status.health.lastTransitionTime`, `status.sync.status`, `status.sync.revision` |
 | CommitStatus | main cluster | create, update, delete (only its own); read | GATE-* |
 | ControllerConfiguration | main cluster | read only | `spec.instanceID`, `spec.argocdCommitStatus.watchLocalApplications`, `spec.argocdCommitStatus.workQueue.requeueDuration` |
@@ -24,14 +24,12 @@ ignored.
 
 ## Clusters
 
-- **ACS-1** *Remote clusters.* Each Secret in the controller namespace that has the label
-  `sigs.k8s.io/multicluster-runtime-kubeconfig: "true"` and a data key `kubeconfig` defines a remote cluster. The
-  cluster name is the Secret name; the kubeconfig's current context is used. Secrets added or removed while running
-  MUST be picked up (within 30 seconds).
-- **ACS-2** *Main cluster.* If the ControllerConfiguration's `spec.argocdCommitStatus.watchLocalApplications` is
-  true, the main cluster is also searched for Applications. Its cluster name is the empty string. The value MAY be
-  read only at process start.
-- **ACS-3** Applications are listed in **all namespaces** of each searched cluster.
+- **ACS-1** *Remote clusters.* The remote clusters are those of `common.md` C-70 and C-71 (kubeconfig Secrets in
+  the controller namespace, picked up and dropped while running).
+- **ACS-2** *Main cluster.* Whether the main cluster (cluster name: the empty string) is also searched is decided
+  by `common.md` C-72 (`spec.argocdCommitStatus.watchLocalApplications` and the Application CRD, both as at
+  start-up).
+- **ACS-3** Applications are listed in **all namespaces** of each searched cluster; instance-ID labels do not apply to them (C-27, C-72).
 
 ## Evaluation
 
@@ -71,7 +69,7 @@ To *evaluate* an ACS `A` in namespace `N`:
   `status.applicationsSelected` is set even if a later step fails.
 - **ACS-17** *Branch heads.* Let `branches` be the distinct `environment` values, sorted ascending. Read the tips of
   all of them at once (`git.md` GIT-13) from the repository of the PS's GitRepository, with that GitRepository's
-  provider credentials (`git.md` "Authentication"). If that fails, including when a branch does not exist, the
+  provider credentials (`git.md` GIT-5, GIT-6). If that fails, including when a branch does not exist, the
   evaluation fails. When the error description names the branches, they MUST appear in ascending order, and
   repeated evaluations MUST produce the same description.
 - **ACS-18** *Per branch.* For each branch `B` with head `H` and its Applications `apps(B)`:
@@ -93,8 +91,8 @@ To *evaluate* an ACS `A` in namespace `N`:
      existed before this write (none if it did not exist).
 - **ACS-19** Delete orphans (GATE-10), then the legacy CommitStatuses of ACS-30. Then apply child readiness
   (GATE-8). The evaluation succeeded.
-- **ACS-20** *URL.* If `spec.url.template` is non-empty, render it (TPL-*) with options `spec.url.options` and data
-  root `{ArgoCDCommitStatus: A, Environment: B}`. `A` is the ArgoCDCommitStatus object (field names as CTP-T2 and TPL-7).
+- **ACS-20** *URL.* If `spec.url.template` is non-empty, render it (TPL-1 to TPL-9) with options `spec.url.options` and data
+  root `{ArgoCDCommitStatus: A, Environment: B}`. `A` is the ArgoCDCommitStatus object (field names as TPL-7).
   The result MUST parse as a URL with scheme `http` or `https`; otherwise the evaluation fails with
   `URL scheme is not http or https: <scheme>`. Set `spec.url` to the result. If the template is empty, `spec.url` is
   absent.

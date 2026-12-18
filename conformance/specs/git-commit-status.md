@@ -62,7 +62,7 @@ To *evaluate* a GCS `G` in namespace `N`:
   | --- | --- |
   | `Commit.SHA` | `targetSha` |
   | `Commit.Subject` | `<side>.hydrated.subject` |
-  | `Commit.Body` | `<side>.hydrated.body` (the message without the subject line) |
+  | `Commit.Body` | `<side>.hydrated.body`: the message without the subject line, trimmed; for the active side the promoter's own trailer lines listed in CTP-21 are already removed, for the proposed side nothing is removed (`change-transfer-policy.md` CTP-21) |
   | `Commit.Author` | `<side>.hydrated.author` |
   | `Commit.Trailers` | map from trailer key to a list of values (GCS-12) |
 - **GCS-11** The environment is **typed** (EXPR-21): the only variable is `Commit`, with exactly the fields of
@@ -71,7 +71,8 @@ To *evaluate* a GCS `G` in namespace `N`:
   expression is compiled. Examples: `Commit.Author != ""`, `Commit.Subject startsWith "feat:"`,
   `!(Commit.Subject startsWith "Revert")`, `"yes" in Commit.Trailers["Approved"]`,
   `len(Commit.Trailers["Signed-off-by"]) > 0`.
-- **GCS-12** *Trailers.* `Commit.Trailers` holds the trailers of the text `Commit.Body` as `git.md` GIT-35 defines
+- **GCS-12** *Trailers.* `Commit.Trailers` holds the trailers of the text `Commit.Body` (so, for the active side, never
+  the promoter's own trailers, which CTP-21 removed) as `git.md` GIT-35 defines
   them: what `git interpret-trailers --only-trailers` prints when given `Commit.Body` on its input, parsed line by
   line:
   - split the output into lines (after trimming leading and trailing white space of the whole output);

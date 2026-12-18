@@ -71,37 +71,18 @@ An error from an operation is reported with the text `scm.md` gives for it, show
 
 ## Resolving the SCM provider
 
-The controller finds the SCM for a PullRequest `P` in namespace `N` like this. Other controllers resolve providers
-the same way; if `scm-provider.md` or `git-repository.md` defines these steps, that definition wins and the texts
-below must match it.
+The controller finds the SCM for a PullRequest `P` in namespace `N` as `common.md` C-80 to C-84 define, starting
+from `P.spec.gitRepositoryRef.name`. Those rules are the only definition; the two below only name them.
 
-- **PR-1** Read the GitRepository named `P.spec.gitRepositoryRef.name` in `N`. Then read the provider named by
-  its `spec.scmProviderRef`: a ScmProvider in `N` (`kind: ScmProvider`), or a ClusterScmProvider
-  (`kind: ClusterScmProvider`), allowed only when the ControllerConfiguration enables ClusterScmProviders. Then read
-  the Secret named by the provider's `spec.secretRef.name`, in `N` for a ScmProvider and in the controller
-  namespace for a ClusterScmProvider. Objects hidden by rules C-21/C-22 count as missing.
-- **PR-2** Resolution fails with these error descriptions (`<api error>` is the API server's not-found or other
-  error text, which names the object):
-
-  | Cause | Error description |
-  | --- | --- |
-  | GitRepository missing or unreadable | `failed to get GitRepository: <api error>` |
-  | ScmProvider missing or unreadable | `failed to get ScmProvider: <api error>` |
-  | ClusterScmProvider missing or unreadable | `failed to get ClusterScmProvider: <api error>` |
-  | ClusterScmProvider referenced but disabled | `GitRepository "<repo>" references ClusterScmProvider "<name>", but ClusterScmProvider support is disabled (ControllerConfiguration spec.clusterScmProvider.mode)` |
-  | `scmProviderRef.kind` is something else | `unsupported ScmProvider kind: <kind>` |
-  | The GitRepository's provider block differs from the provider's | `wrong ScmProvider configured for Repository` |
-  | Provider has no `secretRef` (and is not Azure DevOps with workload identity) | `<Kind> "<name>" has no secretRef` |
-  | Secret missing | `secret from <Kind> not found: <api error>` |
-  | Secret unreadable for another reason | `failed to get Secret from <Kind>: <api error>` |
-
-  `<Kind>` is `ScmProvider` or `ClusterScmProvider`.
+- **PR-1** Resolve the GitRepository, its provider and the provider's Secret for `P` as `common.md` C-80 and C-81
+  say (including C-83 for Azure DevOps workload identity).
+- **PR-2** Resolution fails with the error descriptions of `common.md` C-82.
 - **PR-3** Outside deletion, the evaluation error for a failed resolution is
   `failed to get PullRequest provider: <description>` (for example the Ready message then contains
   `secret from ScmProvider not found`). For a Terminating PullRequest see PR-14. Once resolution succeeded, two
   more errors are used without that prefix: `unsupported SCM provider: <provider name>` when the provider has no
-  supported provider block, and the errors `scm.md` defines for building the provider client (for example bad
-  GitHub App settings).
+  supported provider block, and the errors of `scm.md` SCM-6 for building the provider client (for example a
+  missing `token`, or bad GitHub App settings).
 
 ## Evaluation
 
@@ -233,7 +214,10 @@ labels*) MUST NOT be removed or recorded.
   to a copy of `spec.labels` in spec order (absent if `spec.labels` is absent or empty).
 - **PR-42** When the label sets are equal after PR-40, no label operation is called. A merge (PR-27) skips label
   sync. A create (PR-24) does not sync labels in the same evaluation; they are applied at the next evaluation that
-  reaches PR-26, normally the periodic one (PR-81). An implementation MAY apply them sooner.
+  reaches PR-26: the next spec change (PR-80 item 2; PR-22 does not skip while the label sets differ, and the
+  ChangeTransferPolicy normally changes `spec.commit.message` right after the create, `change-transfer-policy.md`
+  CTP-49) or else the periodic one (PR-81, with the live requeue setting of `common.md` C-11). An implementation
+  MAY apply them sooner, for example in the evaluation that created the pull request.
 
 ## Merge commit message
 
@@ -289,13 +273,9 @@ All Events are about the PullRequest. The `action` values are for `events.k8s.io
   every status field as the evaluation left it. If the object is gone by then (for example after PR-11), skip the
   write. Server-side apply of the status subresource with field manager
   `promoter.argoproj.io/pullrequest-controller` and forced ownership is the recommended way.
-- **PR-71** *Rejected status write.* If the API server rejects the full status write (for example a CEL rule in
-  the CRD), write only the `Ready` condition instead (recommended field manager
-  `promoter.argoproj.io/pullrequest-controller-fallback`), leaving every other status field, including
-  `status.observedGeneration`, as stored. Its message is `Reconciliation failed: <error description>` if the
-  evaluation failed, else `Reconciliation succeeded but failed to apply status: <api error>`; status `False`,
-  reason `ReconciliationError`. The evaluation then counts as failed (rule C-35). This rule may belong in
-  `common.md`.
+- **PR-71** *Rejected status write.* As `common.md` C-37 says (only the `Ready` condition is written; recommended
+  field manager `promoter.argoproj.io/pullrequest-controller-fallback`, C-56). The evaluation then counts as
+  failed.
 - **PR-72** Status fields this controller writes, besides PR-70's:
 
   | Field | Written by |
@@ -331,8 +311,8 @@ All Events are about the PullRequest. The `action` values are for `events.k8s.io
   PR-27 make the object Terminal (PR-80.4), PR-21 makes it Terminating (PR-80.3), and PR-12 makes it Finalized
   (PR-80.5). The whole chain (merge or close, delete, record the outcome, remove our finalizer) MUST finish within
   30 seconds when the SCM answers, whatever the requeue setting.
-- **PR-83** When `change-transfer-policy.md` says the ChangeTransferPolicy controller wakes its PullRequests (in
-  the original: the policy's proposed and active dry SHAs are equal while its `status.pullRequest` shows an open
+- **PR-83** When `change-transfer-policy.md` CTP-45 says the ChangeTransferPolicy controller wakes its
+  PullRequests (the policy's proposed and active dry SHAs are equal while its `status.pullRequest` shows an open
   pull request with an ID), each non-Terminating PullRequest the policy owns MUST be evaluated soon, without the
   object being changed. With requeue set to 1 hour, a pull request merged on the SCM outside the promoter MUST
   lead to the PullRequest being deleted within 30 seconds of the ChangeTransferPolicy noticing the merge.
@@ -340,10 +320,10 @@ All Events are about the PullRequest. The `action` values are for `events.k8s.io
   particular, status writes by other parties (for example a changed `status.url`) and the controller's own status
   writes MUST NOT. (Evaluating anyway would call *find open pull request*, because PR-22 does not apply when
   `metadata.generation` equals `status.observedGeneration`.)
-- **PR-85** Failed evaluations are retried as rule C-35 says, using the back-off configured in
-  `spec.pullRequest.workQueue.rateLimiter` (`controller-configuration.md`). For example a merge the SCM refuses is
-  retried at that pace until it succeeds. (The original reads the rate limiter and
-  `maxConcurrentReconciles` once at start-up; later changes need a restart.)
+- **PR-85** Failed evaluations are retried as rules C-35 and C-15 say, using the back-off configured in
+  `spec.pullRequest.workQueue.rateLimiter` (`controller-configuration.md`, "Rate limiters"). For example a merge
+  the SCM refuses is retried at that pace until it succeeds. The rate limiter and `maxConcurrentReconciles` are
+  start-up settings (`common.md` C-13): later changes MAY be ignored until a restart, as the original does.
 
 ## Rules the API server enforces
 
@@ -371,8 +351,8 @@ The controller treats each PullRequest object on its own. Because PR-26 adopts w
 open pull request* returns for the branches, two objects with the same repository and branches end up tracking the
 same SCM pull request. When it is closed on the SCM, both see it missing (PR-25), are deleted, and both record
 `closed` in the deletion lane. Detecting and resolving duplicate objects ("found more than one open PullRequest")
-is the ChangeTransferPolicy controller's job (`change-transfer-policy.md`). What *find open pull request* returns
-when the SCM has several open pull requests for the same branches is defined in `scm.md`.
+is the ChangeTransferPolicy controller's job (`change-transfer-policy.md` CTP-29). What *find open pull request*
+returns when the SCM has several open pull requests for the same branches is defined in `scm.md` SCM-21.
 
 ## Notes on the original
 
@@ -390,16 +370,21 @@ These describe how the original behaves where it is accidental or easy to miss. 
 - **PR-93** `status.prCreationTime` holds the controller's clock right after a create and is replaced by the SCM's
   creation time at the next evaluation that finds the pull request.
 - **PR-94** The controller makes at most one SCM read (*find open pull request* or *get pull request*) and at most
-  one of *create*, *update*, *merge* or *close* per evaluation, plus the URL lookup and label operations. This is
-  not checked by the suite beyond the call-count rules above (PR-22, PR-28, PR-42, PR-84, and PR-10/PR-15 after
-  release).
+  one of *create*, *update*, *merge* or *close* per evaluation, plus the URL lookup (no HTTP request, `scm.md`
+  SCM-70) and label operations.
+- **PR-95** *Call-count rules and the suite.* PR-10, PR-11, PR-15, PR-22, PR-28, PR-42, PR-84 and PR-94 limit which
+  SCM operations an evaluation may call. They are MUST rules. The black-box suite does not count SCM calls: the
+  specs that do (labelled `fake-scm-only`) need the original's in-process fake provider and are skipped when the
+  suite runs against the SCM server, and the SCM server's request log (`GET /api/requests`) is not inspected. A
+  rewrite that breaks these rules can therefore pass the suite, but it is still wrong: the rules keep the
+  promoter within SCM rate limits.
 
 ## Cross-file notes
 
-- `change-transfer-policy.md`: what it writes into PullRequest objects (names, owner references, the
-  `changetransferpolicy.promoter.argoproj.io/pullrequest-finalizer` finalizer, `spec.*`), when it sets
-  `spec.state` to `merged` or `closed`, and the wake-up of PR-83.
-- `git-repository.md`: a GitRepository is not deleted while PullRequests reference it (its own finalizer).
-- `scm.md`: the operations above, including archived repositories (*get pull request* reports an open pull request
-  in an archived repository as `closed`, so deletion records `closed` without calling *close*) and providers that
-  merge asynchronously (Azure DevOps; PR-12's `open`/`merged` row).
+- `change-transfer-policy.md`: what it writes into PullRequest objects (CTP-47 to CTP-52: names, owner references,
+  the `changetransferpolicy.promoter.argoproj.io/pullrequest-finalizer` finalizer, `spec.*`), when it sets
+  `spec.state` to `merged` (CTP-55; it never sets `closed`), and the wake-up of PR-83 (CTP-45).
+- `git-repository.md`: a GitRepository is not deleted while PullRequests reference it (GR-4).
+- `scm.md`: the operations above, including archived repositories (SCM-32: *get pull request* reports an open pull
+  request in an archived repository as `closed`, so deletion records `closed` without calling *close*) and providers
+  that merge asynchronously (SCM-33, Azure DevOps; PR-12's `open`/`merged` row).

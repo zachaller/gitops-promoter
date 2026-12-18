@@ -86,13 +86,13 @@ To *evaluate* a DSCS `D` in namespace `N`:
   3. A dependency cycle: `environments contain a dependency cycle`.
 
   (The CRD already forbids a branch that depends on itself.)
-- **DSCS-12** *URL.* If `spec.url.template` is non-empty, render it (CTP-T2, TPL-*) with options `spec.url.options`.
+- **DSCS-12** *URL.* If `spec.url.template` is non-empty, render it (TPL-1 to TPL-9) with options `spec.url.options`.
   The data root has these fields:
   - `DependentsSuccessfulCommitStatus`: `D`
   - `PromotionStrategy`: `PS`
   - `Environment`: `B`
   - `DependsOn`: the direct upstreams of `B` (a list of strings, possibly empty)
-  - `DependsOnQuery`: `env=<q(u1)>&env=<q(u2)>…` over `DependsOn`, where `q` is the `urlQueryEscape` function of CTP-T2, or `""`
+  - `DependsOnQuery`: `env=<q(u1)>&env=<q(u2)>…` over `DependsOn`, where `q` is the `urlQueryEscape` function of TPL-9, or `""`
     when `DependsOn` is empty
 
   The result MUST parse as a URL with scheme `http` or `https`. If it does not, the evaluation fails with

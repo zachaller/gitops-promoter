@@ -4,7 +4,8 @@ A `TimedCommitStatus` (TCS) is a promotion gate based on time. For each listed e
 until the commit currently deployed in that environment has been there for a required duration, then `success`.
 It reports through `CommitStatus` objects, which other parts of the system read.
 
-All rules in `common.md` apply. Schemas: `config/crd/bases/promoter.argoproj.io_timedcommitstatuses.yaml`,
+All rules in `common.md` and the gate conventions of `commit-status.md` (GATE-*) apply. Schemas:
+`config/crd/bases/promoter.argoproj.io_timedcommitstatuses.yaml`,
 `..._promotionstrategies.yaml`, `..._commitstatuses.yaml`, `..._controllerconfigurations.yaml`.
 
 ## Resources
@@ -13,7 +14,7 @@ All rules in `common.md` apply. Schemas: `config/crd/bases/promoter.argoproj.io_
 | --- | --- | --- |
 | TimedCommitStatus | read; write `status` | `spec.promotionStrategyRef.name`, `spec.environments[].branch`, `spec.environments[].duration`, `spec.key`, `spec.publishTo` |
 | PromotionStrategy | read only | `spec.gitRepositoryRef.name`, `status.environments[].branch`, `status.environments[].active.hydrated.sha`, `status.environments[].active.hydrated.commitTime` |
-| CommitStatus | create, update, delete (only its own); read `status.conditions` | see TCS-20 |
+| CommitStatus | create, update, delete (only its own); read `status.conditions` | see TCS-20, GATE-* |
 | ControllerConfiguration | read only | `spec.instanceID`, `spec.timedCommitStatus.workQueue.requeueDuration` |
 
 `spec.key` has a CRD default of `timer`, so the API server fills it in. `spec.publishTo` may be absent, a
@@ -43,56 +44,40 @@ To *evaluate* a TCS `T` in namespace `N`:
      `status.environments` before this evaluation.
 - **TCS-5** Delete orphaned CommitStatuses (TCS-25).
 - **TCS-6** The evaluation succeeded. Write the status and the `Ready` condition (rules C-30 to C-34) with the
-  new `status.environments`. *Child readiness* (rule C-33) applies, with the CommitStatuses written in step 5 as
-  the children, `<Kind>` = `CommitStatus` and `<not-ready reason>` = `CommitStatusesNotReady`. Use the state of
-  each CommitStatus as the API server returned it from the write in step 5.
+  new `status.environments`. *Child readiness* (rule C-33) applies as GATE-8 says, with the CommitStatuses written
+  in step 5 as the children, `<Kind>` = `CommitStatus` and `<not-ready reason>` = `CommitStatusesNotReady`. Use the
+  state of each CommitStatus as the API server returned it from the write in step 5.
 - **TCS-7** If any step fails, the evaluation fails (rule C-31). Changes already made stay.
 
 ## The CommitStatus for an environment
 
-These rules are the TimedCommitStatus case of the shared gate conventions in `commit-status.md` (GATE-1 to
-GATE-11); they agree with them.
+The CommitStatus is the gate child defined by the shared gate conventions in `commit-status.md` (GATE-1 to
+GATE-11), with stem `timed` and `key` = `T.spec.key`. This file gives only the TimedCommitStatus values.
 
-- **TCS-20** For TCS `T` and branch `B` the CommitStatus is in `T`'s namespace and has:
-  - `metadata.name`: `SafeName(T.metadata.name + "-" + B + "-timed")` (rule C-50).
-  - `metadata.labels`:
-    - `promoter.argoproj.io/timed-commit-status`: `SafeLabel(T.metadata.name)` (rule C-51)
-    - `promoter.argoproj.io/environment`: `SafeLabel(B)`
-    - `promoter.argoproj.io/commit-status`: `T.spec.key`
-    - `promoter.argoproj.io/instance-id`: only as rule C-24 says.
-  - `metadata.ownerReferences`: exactly one entry: `apiVersion: promoter.argoproj.io/v1alpha1`,
-    `kind: TimedCommitStatus`, `name` and `uid` of `T`, `controller: true`, `blockOwnerDeletion: true`.
-  - `spec.gitRepositoryRef.name`: the PS's `spec.gitRepositoryRef.name`.
-  - `spec.name`: `T.spec.key + "/" + B`.
+- **TCS-20** For TCS `T` and branch `B` the CommitStatus is the child of GATE-2 to GATE-7, so it is named
+  `SafeName(T.metadata.name + "-" + B + "-timed")`, carries the labels `promoter.argoproj.io/timed-commit-status:
+  SafeLabel(T.metadata.name)`, `promoter.argoproj.io/environment: SafeLabel(B)` and
+  `promoter.argoproj.io/commit-status: T.spec.key`, is owned by `T`, has `spec.gitRepositoryRef.name` = the PS's
+  `spec.gitRepositoryRef.name` and `spec.name` = `T.spec.key + "/" + B`, and no `spec.url`. Its other fields:
   - `spec.sha`: `sha` from TCS-4.
   - `spec.phase`: `phase` from TCS-4.
   - `spec.description`:
     - `success`: `Time-based gate requirement met for <B> environment`
     - `pending`: `Waiting for <D> duration gate to complete on <B> environment`, with `<D>` in canonical form
       (rule C-61), for example `Waiting for 1h0m0s duration gate to complete on environment/development environment`.
-  - `spec.publishTo`: see TCS-22.
-- **TCS-21** If the CommitStatus exists, update it to match TCS-20. Fields that TCS-20 does not mention, including
-  its `status`, MUST be left alone. Server-side apply with field manager
-  `promoter.argoproj.io/timedcommitstatus-controller` and forced ownership is the recommended way.
-- **TCS-22** `spec.publishTo`: if `T.spec.publishTo` is present, copy it exactly. An explicit empty list MUST stay
-  an explicit empty list `[]` on the CommitStatus, also when the CommitStatus held a non-empty list before (for
-  example after `T.spec.publishTo` changed from `["scm"]` to `[]`). Server-side apply alone does not do this:
-  the API server drops the empty list and the CommitStatus CRD default comes back, so follow it with a merge
-  patch or use an update. If `T.spec.publishTo` is absent, do not set the field, so the CommitStatus CRD default
-  (`["scm"]`) applies. (The TimedCommitStatus CRD also defaults `spec.publishTo` to `["scm"]`, so through the
-  API server it is normally present.)
-- **TCS-25** *Orphans.* A CommitStatus in `T`'s namespace is an orphan of `T` if (a) its controller owner
-  reference points to `T`'s `uid`, (b) its label `promoter.argoproj.io/timed-commit-status` is
-  `SafeLabel(T.metadata.name)`, and (c) it is not one of the CommitStatuses written in TCS-4. Delete each orphan;
-  a CommitStatus that is already gone is not an error. For each deletion emit a `Normal` Event, reason
-  `OrphanedCommitStatusDeleted`, message `Deleted orphaned CommitStatus <name>`. CommitStatuses that do not
-  match (a) and (b) MUST NOT be deleted.
+  - `spec.publishTo`: TCS-22.
+- **TCS-21** Create or update it as GATE-6 says (field manager `promoter.argoproj.io/timedcommitstatus-controller`).
+- **TCS-22** `spec.publishTo` follows GATE-7: copied from `T.spec.publishTo` when present, an explicit `[]` stays
+  `[]` (also after a change from `["scm"]` to `[]`), and the field is left unset when `T.spec.publishTo` is absent.
+- **TCS-25** *Orphans.* Delete orphans as GATE-10 and GATE-11 say (parent label
+  `promoter.argoproj.io/timed-commit-status`), with the `OrphanedCommitStatusDeleted` Event of GATE-10.
 
 ## Events
 
-- **TCS-30** *Phase change.* `type`: `Normal`. `reason`: `CommitStatusPhaseChanged`. `message`:
-  `Commit status "<key>" for environment branch <B> changed from <old> to <new>`, where `<key>` is `T.spec.key`,
-  `<old>` is the previous phase or `<none>` if there was no previous entry for `B`, and `<new>` is the new phase.
+- **TCS-30** *Phase change.* The `CommitStatusPhaseChanged` Event of GATE-20, with `<key>` = `T.spec.key`. The
+  previous phase is the `phase` of the entry for `B` in `T`'s `status.environments` before this evaluation
+  (`<none>` if there was none). A TimedCommitStatus only reports `pending` and `success`, so the Event is always
+  `Normal`.
 - **TCS-31** The Ready transition Event of rule C-42.
 
 ## When to evaluate

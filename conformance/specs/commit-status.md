@@ -8,8 +8,9 @@ This file has four parts:
    ArgoCDCommitStatus, GitCommitStatus, WebRequestCommitStatus, ScheduledCommitStatus and
    DependentsSuccessfulCommitStatus. They share how the child CommitStatus is named, labelled, owned, written,
    cleaned up and reported in Events. The per-gate files refer to these rules.
-3. **Template additions** (rules `TPL-*`) for the URL/description templates of ArgoCD, WebRequest and
-   DependentsSuccessful gates. The base language is `change-transfer-policy.md` rule CTP-T2.
+3. **The template language** (rules `TPL-*`), used by the pull request templates (`change-transfer-policy.md`
+   CTP-T1) and by the URL/description/request templates of the ArgoCD, WebRequest and DependentsSuccessful gates.
+   This is the one shared definition of the template language.
 4. **The expression language** (rules `EXPR-*`), used by WebRequest and Git gates. This is the one shared
    definition of the expression language; `change-transfer-policy.md` rule CTP-L1 uses the same language.
 
@@ -25,8 +26,8 @@ of each gate kind.
 | Resource | Access | Fields used |
 | --- | --- | --- |
 | CommitStatus | read; write `status` | `metadata.generation`, `spec.*`, `status.sha`, `status.phase`, `status.id`, `status.observedGeneration`, `status.conditions` |
-| GitRepository | read only | `spec.scmProviderRef`, and the provider-specific repository fields (see `git-repository.md`) |
-| ScmProvider / ClusterScmProvider and its Secret | read only | see `scm-provider.md` |
+| GitRepository | read only | `spec.scmProviderRef`, and the provider-specific repository fields (`common.md` C-80) |
+| ScmProvider / ClusterScmProvider and its Secret | read only | `common.md` C-80 to C-84; `scm.md` SCM-5 |
 | ControllerConfiguration | read only | `spec.instanceID`, `spec.commitStatus.workQueue.*` |
 
 The CRD enforces these, so the controller can rely on them:
@@ -70,16 +71,16 @@ To *evaluate* a CommitStatus `S`:
     do not exist.
 - **CS-7** *Publish.* Otherwise:
   1. Resolve `spec.gitRepositoryRef.name` (a GitRepository in `S`'s namespace) to its ScmProvider or
-     ClusterScmProvider and that provider's Secret, as `git-repository.md` and `scm-provider.md` describe. If any
-     of them is missing or invalid, the evaluation fails. The error description MUST start with
-     `failed to get CommitStatus provider: `.
+     ClusterScmProvider and that provider's Secret, as `common.md` C-80 to C-83 describe. If any of them is
+     missing or invalid, the evaluation fails. The error description MUST start with
+     `failed to get CommitStatus provider: ` (followed by the C-82 description).
   2. Perform `scm.md` "Operation: set commit status" for that provider with: the commit `spec.sha`, the context
      name `spec.name`, the description `spec.description`, the target URL `spec.url`, and the state `spec.phase`.
   3. If the operation fails, the evaluation fails. The error description MUST start with
      `failed to set CommitStatus state for "<S.metadata.name>": `.
   4. On success set `status.sha = spec.sha`. Set `status.phase` to the phase the provider reports back (for most
-     providers this is `spec.phase`; see `scm.md`). Set `status.id` to the identifier the SCM assigned to the
-     status, or leave it empty for providers that assign none (see `scm.md`).
+     providers this is `spec.phase`; see `scm.md` SCM-82). Set `status.id` to the identifier the SCM assigned to
+     the status, or leave it empty for providers that assign none (SCM-82).
 - **CS-8** If `alreadyPublished` was false, emit a `Normal` Event on `S`. The reason is `CommitStatusSet` and the
   message is `Commit status <S.metadata.name> set to <spec.phase> for hash <spec.sha>`. This also applies to the
   Kubernetes-only path (CS-6).
@@ -207,21 +208,58 @@ status key. Each gate file defines what `key` is and which SHA, phase, descripti
 
 ---
 
-## Part 3: Template language (URL and description templates)
+## Part 3: Template language
 
-Used by `ArgoCDCommitStatus.spec.url.template`, `DependentsSuccessfulCommitStatus.spec.url.template`, and
-`WebRequestCommitStatus` `spec.descriptionTemplate`, `spec.urlTemplate`, `spec.httpRequest.urlTemplate`,
-`.methodTemplate`, `.headerTemplates`, `.bodyTemplate`. Each use defines a *data root* (the value of `.`).
+Used by the ControllerConfiguration's pull request templates (`spec.pullRequest.template.title`, `.description`,
+`.commitMessage`; `change-transfer-policy.md` CTP-T1), `ArgoCDCommitStatus.spec.url.template`,
+`DependentsSuccessfulCommitStatus.spec.url.template`, and `WebRequestCommitStatus` `spec.descriptionTemplate`,
+`spec.urlTemplate`, `spec.httpRequest.urlTemplate`, `.methodTemplate`, `.headerTemplates`, `.bodyTemplate`. Each
+use defines a *data root* (the value of `.`). This part is the only definition of the language; the uses only
+define their data.
 
-- **TPL-1** The language, the function set and the field-naming rule are those of `change-transfer-policy.md` rule
-  CTP-T2 (Go `text/template`; slim-sprig generic functions minus `env`, `expandenv`, `getHostByName`, plus
-  `urlQueryEscape`; Go field names). Only the data root differs; each use defines it. The rules below add what
-  CTP-T2 does not cover or what gates need in addition.
+The language is Go's `text/template` with a function set taken from the sprig library. Implementations in any
+language MUST implement the subset in TPL-1 to TPL-9 with these semantics, and SHOULD implement the rest of
+`text/template` and of the function set of TPL-9.
+
+- **TPL-1** *Syntax and semantics.*
+  - Text outside `{{ … }}` is copied unchanged. `{{- ` (dash and a space) removes all white space (space, tab,
+    CR, LF) right before the action; ` -}}` removes all white space right after it. `{{/* … */}}` is a comment.
+  - Operands: `.` (*dot*, the current value), field chains `.A.B` (also after a variable or a parenthesised
+    pipeline: `$x.A`, `(index . 0).Sha`), `$` (the data root, at any depth), variables `$name`, string literals
+    `"…"` (escapes `\" \\ \n \t \uXXXX`) and raw strings `` `…` ``, integer and float literals, `true`, `false`,
+    `nil`.
+  - A *command* is an operand or a function call `f a b …`. A *pipeline* `c1 | f b` passes the result of `c1` as
+    the last argument of `f`; `( … )` makes a pipeline an operand.
+  - Actions: `{{ pipeline }}` prints the value (TPL-5). `{{ $x := pipeline }}` declares a variable and
+    `{{ $x = pipeline }}` assigns to a declared one, also one declared in an enclosing block; a variable is visible
+    until the `end` of the block that declares it. `{{ if p }} … {{ else if p }} … {{ else }} … {{ end }}`.
+    `{{ with p }} … {{ else }} … {{ end }}`: inside the first branch dot is the value of `p`. `{{ range p }} …
+    {{ else }} … {{ end }}` over a list (in order) or a map (TPL-2), also as `{{ range $v := p }}` and
+    `{{ range $i, $v := p }}` / `{{ range $k, $v := p }}`; dot is the element; `else` runs when there is none.
+  - *Truth* (for `if`, `with`, `and`, `or`, `not`, `default`): `false`, `0`, nil, the missing value (TPL-3), the
+    empty string, an empty list and an empty map are false; everything else, including any non-nil object, is
+    true.
+  - Built-in functions:
+    - `and a b …` returns the first false argument, or the last; `or a b …` the first true argument, or the last.
+      Both stop evaluating arguments at the one they return. `not a` returns a boolean.
+    - `eq a b …` is true if `a` equals any of the others; `ne`, `lt`, `le`, `gt`, `ge` take two arguments. They
+      compare strings, booleans and numbers; comparing values of different kinds (for example a string with a
+      number) is an execution error.
+    - `len x`: length of a string (bytes), list or map.
+    - `index x k1 k2 …`: element `k` of a list (an integer; out of range is an execution error) or the value
+      under key `k` of a map (a missing key gives the missing value of TPL-3/TPL-4), applied in turn.
+    - `print a …` and `printf format a …` format like Go's `fmt` package; `printf` MUST support `%s`, `%v` (both
+      print as TPL-5), `%d`, `%q` (a quoted string, `common.md` C-62) and `%%`. `print` puts a space between
+      two operands when neither is a string. `println` is `print` plus a newline.
+    - `slice`, `html`, `js`, `urlquery`, `call`: SHOULD.
+  - Field and map access are defined by TPL-3 and TPL-7; printing by TPL-5; errors by TPL-6.
 - **TPL-2** In `range` over a map, keys are visited in ascending order. `{{ range $k, $v := … }}`, `$` (the data
   root), `{{ else if … }}` and `{{- … -}}` trimming are used by gate templates and MUST work.
 - **TPL-3** *Field access on maps and nil.* `.Name` on a map gives the value under key `Name`; a missing key gives
-  the *missing value* (TPL-4). Reading a field of a nil reference to an object is an execution error (as in
-  CTP-T2); reading a key of a missing map value gives the missing value again, without error.
+  the *missing value* (TPL-4). Reading a field of a nil reference to an object (for example
+  `{{ .PromotionStrategy.Name }}` when the data has no PromotionStrategy, `change-transfer-policy.md` CTP-T2) is an
+  execution error; reading a key of a missing map value gives the missing value again, without error. A field
+  that does not exist on an object (`.Spec.NoSuchField`) is an execution error.
 - **TPL-4** *Options.* A use may pass a list of options (`ArgoCDCommitStatus` and `DependentsSuccessfulCommitStatus`
   pass `spec.url.options`; WebRequest templates pass none). Supported options:
   - `missingkey=default` or `missingkey=invalid`: a missing map key yields "no value", printed as `<no value>`.
@@ -243,13 +281,30 @@ Used by `ArgoCDCommitStatus.spec.url.template`, `DependentsSuccessfulCommitStatu
   | list | `[a b c]` (elements space-separated) |
   | map | `map[k1:v1 k2:v2]`, keys in ascending order |
   | timestamp | `YYYY-MM-DD HH:MM:SS +0000 UTC` (fractional seconds only if non-zero) |
-- **TPL-6** If parsing or executing a template fails, the evaluation that uses it fails. The error description
-  SHOULD include the template error.
-- **TPL-7** *More field-name exceptions.* In addition to the exceptions listed in CTP-T2, these JSON names map to
-  these field names (they occur in gate objects):
+- **TPL-6** If parsing or executing a template fails, the evaluation that uses it fails. The error is
+  `failed to parse template: <cause>` or `failed to execute template: <cause>` (`<cause>` is
+  implementation-defined); each use says what it puts in front.
+- **TPL-7** *Field names.* Objects (Kubernetes objects and their nested structures) are reached by *Go field
+  names*: the JSON field name with its first letter upper-cased (`activeBranch` → `ActiveBranch`, `url` → `Url`,
+  `sha` → `Sha`), with the exceptions in the table below. Metadata fields are reached directly on the object:
+  `.Name`, `.Namespace`, `.Labels`, `.Annotations`, `.UID`, `.Generation` (not `.Metadata.Name`). Absent optional
+  values are the zero value: empty string, `false`, 0, empty list or map. An absent optional *object* is either an
+  empty object or a nil reference (TPL-3), as in the Go API types. The nil ones are: `spec.pullRequest`,
+  `spec.pullRequest.labels` and `status.pullRequest` of ChangeTransferPolicy and of PromotionStrategy (there
+  `status.environments[].pullRequest`); every `note` and every `references[].commit` of a commit state
+  (`status.active`, `status.proposed`, and the same inside PromotionStrategy and ChangeTransferPolicyHistory
+  entries; the history's `pullRequest` too); and in WebRequestCommitStatus `spec.mode.polling`,
+  `spec.mode.trigger`, `spec.mode.trigger.response`, every `variables` and `output` block,
+  `spec.httpRequest.httpRequestVariables`, `spec.httpRequest.authentication` and each of its method blocks, and
+  `status.promotionStrategyContext`. Other absent objects are empty objects. (Templates in the suite and the default templates never read through a
+  nil reference; they guard with `with`/`if`.) Timestamps print as TPL-5.
 
   | JSON name | Field name |
   | --- | --- |
+  | `gitRepositoryRef` | `RepositoryReference` |
+  | `id` | `ID` |
+  | `prCreationTime` | `PRCreationTime` |
+  | `prMergeTime` | `PRMergeTime` |
   | `argocdCommitStatus` | `ArgoCDCommitStatus` |
   | `github` | `GitHub` |
   | `gitlab` | `GitLab` |
@@ -269,6 +324,34 @@ Used by `ArgoCDCommitStatus.spec.url.template`, `DependentsSuccessfulCommitStatu
   - the common SCM provider fields in `ScmProvider.spec`;
   - the environment status in `DependentsSuccessfulCommitStatus.status.environments[]` (`Phase`, `Description`,
     `Url`, `ReportedSha` directly on the entry).
+- **TPL-9** *Function set.* Besides the built-ins of TPL-1, templates have the "generic" function map of the sprig
+  library as packaged by `github.com/go-task/slim-sprig/v3`, **minus** `env`, `expandenv` and `getHostByName`,
+  **plus** `urlQueryEscape`. As in sprig, the value being transformed is the **last** argument, so
+  `{{ .Sha | trunc 7 }}` works. Implementations MUST provide at least these, with these semantics:
+
+  | Function | Result |
+  | --- | --- |
+  | `trunc n s` | if `n ≥ 0` and `s` is longer than `n` bytes: its first `n` bytes; if `n < 0` and `s` is longer than `−n` bytes: its last `−n` bytes; otherwise `s` |
+  | `trimSuffix suffix s`, `trimPrefix prefix s` | `s` without that suffix / prefix (removed once, if present) |
+  | `replace old new s` | `s` with every non-overlapping occurrence of `old` replaced by `new`, left to right |
+  | `urlQueryEscape s` | `s` query-escaped: bytes `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `_`, `.`, `~` are kept, a space becomes `+`, every other byte of the UTF-8 encoding becomes `%XX` (upper-case hex). Example: `a b/c` → `a+b%2Fc` |
+  | `upper s`, `lower s` | case-mapped `s` |
+  | `trim s` | `s` without leading and trailing white space |
+  | `contains sub s`, `hasPrefix prefix s`, `hasSuffix suffix s` | booleans |
+  | `default d v` | `v` if it is true (TPL-1 *Truth*), else `d` |
+  | `quote a …` | each argument printed (TPL-5) and quoted (`common.md` C-62), joined by spaces |
+  | `join sep list` | the elements printed (TPL-5) and joined by `sep` |
+  | `toJson v` | `v` encoded as compact JSON |
+  | `list a …`, `dict k1 v1 …` | a list of the arguments; a map with string keys |
+
+  Other sprig generic functions (for example `split`, `b64enc`, `sha256sum`, `now`, `date`, `has`) SHOULD work as
+  sprig defines them.
+- **TPL-10** *What the suite exercises.* The default pull request templates (`config/config/controllerconfiguration.yaml`,
+  installed by the suite) use `if`/`else`/`with`/`range`/`end`, `$x :=`, `$x =`, `$`, trimming, `and`, `or`,
+  `not`, `eq`, `index` on a list, `trunc`, `trimSuffix` and `replace`. The suite's gate templates use, in
+  addition, `else if`, `range $key, $value :=` over a map of strings, `printf` with `%s`, `urlQueryEscape`,
+  `index` on a map of strings, `eq` on strings, and the option `missingkey=zero`. The suite sets no other pull
+  request templates and does not test template errors. The rest of TPL-1 to TPL-9 is required all the same.
 
 ---
 
@@ -304,7 +387,8 @@ SHOULD implement the rest of the language and its built-in functions.
   | highest | `??` | nil-coalescing (binds tighter than every other binary operator) |
 
   Postfix forms bind tightest of all: member access `a.b`, optional member access `a?.b`, index `a[i]`,
-  `a?.[i]`, slice `a[i:j]`, and calls `f(x)`.
+  `a?.[i]`, slice `a[i:j]` (either bound may be left out: `a[:50]`, `a[2:]`), calls `f(x)`, and method calls on
+  values that have methods (`now().Unix()`, EXPR-17).
 - **EXPR-3** Predicates: `{ … }` is a closure for the collection functions. Inside it `#` is the current element and
   `.Field` is shorthand for `#.Field`. The collection functions also accept a bare predicate expression as the
   second argument (`find(list, .Branch == "x")`).
@@ -333,11 +417,22 @@ SHOULD implement the rest of the language and its built-in functions.
   `matches`: the right side is a regular expression (RE2 syntax) searched in the left side.
 - **EXPR-17** Built-in functions that MUST work: `len`, `string`, `int` (also parses a string), `float` (also parses
   a string), `trim`, `upper`, `lower`, `split`, `join`, `replace`, `hasPrefix`, `hasSuffix`, `find`, `findIndex`,
-  `filter`, `map`, `all`, `any`, `none`, `one`, `count`, `sum`, `first`, `last`, `keys`, `values`, `toJSON`,
-  `fromJSON`, `now()`, `duration`, `date`, `abs`, `max`, `min`. `now()` returns the current time; on a time value,
-  `.Unix()` returns seconds since the epoch as an integer. `find` returns nil when nothing matches.
+  `filter`, `map`, `all`, `any`, `none`, `one`, `count`, `sum`, `first`, `last`, `keys`, `values`, `flatten`,
+  `toJSON`, `fromJSON`, `now()`, `duration`, `date`, `abs`, `max`, `min`. `now()` returns the current time; on a
+  time value, `.Unix()` returns seconds since the epoch as an integer. The collection functions take a list and a
+  predicate (EXPR-3): `find` returns the first element for which it is true, or nil; `findIndex` its index, or
+  −1; `filter` the list of such elements; `map` the list of the predicate's results; `all` is true for an empty
+  list, `any` false; `count` the number of true results. `flatten(list)` replaces each element that is a list by
+  its elements, recursively (`flatten([['a'], ['b', ['c']]])` is `['a', 'b', 'c']`). `len` of a string counts
+  Unicode characters.
 - **EXPR-18** A compile error or a run-time error is an *expression error*. Each use says what happens then; usually
   the evaluation of the gate fails.
+- **EXPR-19** *Indexing.* `a[i]` on a list: `i` must be an integer; a negative `i` counts from the end (`a[-1]` is
+  the last element); an index out of range (for example `[0]` on an empty list) is a **run-time error**, in typed
+  environments too. `a[i:j]` on a list or string gives the elements (for a string: the bytes, as a string) from `i`
+  up to but not including `j`; `i` defaults to 0 and `j` to the length, negative bounds count from the end, and
+  bounds are then clamped to `0 … length` (with `i ≤ j`), so slicing never fails. `a["k"]` on a map is member
+  access (EXPR-10).
 
 ### Environment
 
@@ -348,3 +443,10 @@ SHOULD implement the rest of the language and its built-in functions.
   declared types when it is compiled: unknown variables and unknown fields are compile errors, and the result must
   have the declared type.
 - **EXPR-22** Implementations MAY cache compiled expressions keyed by the expression text.
+- **EXPR-23** *What the suite exercises.* Literals of every kind in EXPR-1 (including multi-line map literals and
+  maps with quoted keys), `? :`, `let … ;` (also several in a row, inside a predicate), `??`, `&&`, `||`, `!`,
+  `==`, `!=`, `<`, `>=`, `startsWith`, member access on maps and objects, `a[0]`, `a["k"]`, `a[:50]`, predicates
+  with `#` and `.Field`, and the functions `find`, `map`, `all`, `any`, `flatten`, `len`, `string`, `int` (of a
+  string), `float` and `now().Unix()`. It checks that `Commit.Invalid..Field` and `Status.Invalid..Field` are
+  compile errors and that `Status.Proposed.CommitStatuses[0].Phase` on an empty list is a run-time error. The
+  rest of EXPR-1 to EXPR-22 is required all the same.

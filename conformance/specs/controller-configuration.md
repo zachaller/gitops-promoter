@@ -46,18 +46,33 @@ C-13: read once).
 | Field | Live or start-up | Used by |
 | --- | --- | --- |
 | `spec.instanceID` | start-up; a change stops the program (CC-5) | every controller (C-20 to C-28) |
-| `spec.scope` | start-up | all (C-14) |
-| `spec.clusterScmProvider.mode` | start-up for running the ClusterScmProvider controller; live for resolving providers (C-81) | `scm-provider.md`, C-80 to C-83 |
-| `spec.argocdCommitStatus.watchLocalApplications` | start-up | C-72 |
-| `spec.<section>.workQueue.rateLimiter` | start-up | retry back-off (C-15) |
+| `spec.scope` (`Cluster` or `Namespace`) | start-up | all (C-14) |
+| `spec.clusterScmProvider.mode` (`Enabled` or `Disabled`) | start-up for running the ClusterScmProvider controller (`scm-provider.md` SP-1); live for resolving providers (C-81) | `scm-provider.md`, C-80 to C-83 |
+| `spec.argocdCommitStatus.watchLocalApplications` | start-up | C-72 (`argocd-commit-status.md` ACS-2) |
+| `spec.<section>.workQueue.rateLimiter` | start-up | retry back-off (C-15; "Rate limiters" below) |
 | `spec.<section>.workQueue.maxConcurrentReconciles` | start-up | C-13 |
-| `spec.<section>.workQueue.requeueDuration` | live | periodic re-evaluation; each feature spec says how |
-| `spec.pullRequest.template` | live | `pull-request.md`, `change-transfer-policy.md` |
-| `spec.webRequestCommitStatus.namespaceMetadata` | live | `web-request-commit-status.md` |
-| `spec.metrics` | live (MAY be ignored, C-16) | metrics only |
+| `spec.<section>.workQueue.requeueDuration` | live | periodic re-evaluation (table below) |
+| `spec.pullRequest.template.title`, `.description`, `.commitMessage` | live | `change-transfer-policy.md` CTP-T1 (rendered into the PullRequest's `spec.title`, `spec.description`, `spec.commit.message`; `pull-request.md` only sends those) |
+| `spec.webRequestCommitStatus.namespaceMetadata` (`Enabled` or `Disabled`) | live | `web-request-commit-status.md` WRCS-4: `Disabled` gives templates and expressions empty `NamespaceMetadata` and skips reading the Namespace |
+| `spec.metrics` (`labels.gitRepository`) | live (MAY be ignored, C-16) | metrics only |
 
-`spec.commitStatus.workQueue.requeueDuration` and `spec.webRequestCommitStatus.workQueue.requeueDuration` are not
-used by the original (those kinds have no periodic evaluation of their own); their rate limiters are.
+`<section>` is one of the sections of rule C-15's table. Each `requeueDuration` is used as follows (a zero value
+means "no periodic evaluation" wherever the rule uses the value directly):
+
+| Section | Periodic re-evaluation | Rule |
+| --- | --- | --- |
+| `promotionStrategy` | after each successful evaluation | `promotion-strategy.md` PS-72 |
+| `changeTransferPolicy` | after each successful evaluation, except one that ended in CTP-18 | `change-transfer-policy.md` CTP-76 |
+| `changeTransferPolicyHistory` | after each successful evaluation | `change-transfer-policy-history.md` CTPH-3, CTPH-24 |
+| `pullRequest` | after a successful evaluation ending in PR-22, PR-24..PR-27 (not the deletion lane or PR-21) | `pull-request.md` PR-81 |
+| `commitStatus` | not used (no periodic evaluation) | `commit-status.md` CS-21 |
+| `argocdCommitStatus` | after each successful evaluation, or after the largest positive ACS-18 wait if shorter | `argocd-commit-status.md` ACS-43 |
+| `dependentsSuccessfulCommitStatus` | after each successful evaluation | `dependents-successful-commit-status.md` DSCS-42 |
+| `gitCommitStatus` | after each successful evaluation | `git-commit-status.md` GCS-22 |
+| `restoreActiveCommit` | after a successful evaluation ending in RAC-7 (blocking) or RAC-8 | `restore-active-commit.md` RAC-61 |
+| `scheduledCommitStatus` | when no window transition is pending (1 hour if unreadable) | `scheduled-commit-status.md` SCS-32 |
+| `timedCommitStatus` | when no gate is still counting down (1 hour if unreadable) | `timed-commit-status.md` TCS-42 |
+| `webRequestCommitStatus` | not used: the WRCS's own `spec.mode.polling.interval` / `spec.mode.trigger.requeueDuration` apply | `web-request-commit-status.md` WRCS-50 |
 
 ### Rate limiters
 
