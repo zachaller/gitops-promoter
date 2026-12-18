@@ -50,6 +50,9 @@ func (f *fullEnv) stop() {
 func startFull(dir, scmBin, token string, portBase int, webhookAddr string) (*fullEnv, error) {
 	f := &fullEnv{}
 	ctx := context.Background()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
 
 	// SCM server: plain-HTTP admin API on portBase, one HTTPS listener per provider on portBase+1...
 	caFile := filepath.Join(dir, "scm-ca.pem")
