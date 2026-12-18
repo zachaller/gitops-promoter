@@ -505,7 +505,7 @@ func TestEnvironmentsWithoutActiveCommitAreSkipped(t *testing.T) {
 	createPS(t, name, nil, []string{dev, staging, prod},
 		envState{dev, newSha(), at(time.Now().Add(-time.Minute))},
 		envState{staging, "", at(time.Now())}, // no active hydrated sha
-		envState{prod, newSha(), nil},          // no commit time
+		envState{prod, newSha(), nil},         // no commit time
 	)
 	createTCS(t, name, name, nil, nil,
 		tcsEnv{dev, time.Second}, tcsEnv{staging, time.Second}, tcsEnv{prod, time.Second}, tcsEnv{"environment/qa", time.Second})
@@ -591,7 +591,9 @@ func TestInstanceIDDrift(t *testing.T) {
 
 	setInstanceID(t, new("wave-0"))
 	t.Cleanup(func() { setInstanceID(t, nil) })
-	updateTCS(t, name, func(s *promoterv1alpha1.TimedCommitStatusSpec) { s.Environments[0].Duration = metav1.Duration{Duration: 2 * time.Second} })
+	updateTCS(t, name, func(s *promoterv1alpha1.TimedCommitStatusSpec) {
+		s.Environments[0].Duration = metav1.Duration{Duration: 2 * time.Second}
+	})
 	eventually(t, "Ready=False after drift", func(g Gomega) {
 		tcs := getTCS(g, name)
 		c := ready(tcs)
@@ -681,7 +683,9 @@ func TestPublishToChangedToEmpty(t *testing.T) {
 	eventually(t, "publishTo default", func(g Gomega) {
 		g.Expect(getCS(g, csName(name, dev)).Spec.PublishTo).To(HaveValue(Equal([]promoterv1alpha1.CommitStatusPublishTo{"scm"})))
 	})
-	updateTCS(t, name, func(s *promoterv1alpha1.TimedCommitStatusSpec) { s.PublishTo = &[]promoterv1alpha1.CommitStatusPublishTo{} })
+	updateTCS(t, name, func(s *promoterv1alpha1.TimedCommitStatusSpec) {
+		s.PublishTo = &[]promoterv1alpha1.CommitStatusPublishTo{}
+	})
 	eventually(t, "publishTo changed to []", func(g Gomega) {
 		cs := getCS(g, csName(name, dev))
 		g.Expect(cs.Spec.PublishTo).NotTo(BeNil())

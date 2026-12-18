@@ -1100,7 +1100,7 @@ var _ = Describe("ArgoCDCommitStatus Controller", func() {
 			scmProvider := &promoterv1alpha1.ScmProvider{
 				Name:      "fake-scm-provider",
 				Namespace: "default",
-				Spec: scmTarget.scmProviderSpec(sortingRepo, "fake-scm-secret"),
+				Spec:      scmTarget.scmProviderSpec(sortingRepo, "fake-scm-secret"),
 			}
 			Expect(k8sClient.Create(ctx, scmProvider)).To(Succeed())
 
