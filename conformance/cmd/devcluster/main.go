@@ -8,8 +8,16 @@
 // Usage:
 //
 //	devcluster [-dir DIR] [-requeue 5s] [-instance-id ID]
+//	devcluster -full [-dir DIR] [-scm-server PATH] [-scm-token TOKEN] [-scm-port-base 9000]
 //
 // It prints `export KUBECONFIG=...` and runs until interrupted (Ctrl-C or SIGTERM).
+//
+// With -full it instead starts the environment of the full controller conformance suite: a main API server
+// whose controller namespace is `default` (with the shipped ControllerConfiguration there), two remote API
+// servers reached through kubeconfig Secrets `default/dev` and `default/staging`, and the test SCM server
+// (HTTPS APIs for every SCM provider plus a plain-HTTP admin API to create repositories and inspect pull
+// requests and commit statuses). It prints the environment variables a controller needs. No stand-in
+// controllers run in this mode.
 // Environment: CONFORMANCE_CRD_DIR (CRD YAML directory), CONFORMANCE_CONTROLLER_CONFIG (ControllerConfiguration
 // YAML), KUBEBUILDER_ASSETS (directory with etcd and kube-apiserver).
 package main
@@ -32,6 +40,10 @@ func main() {
 	dir := flag.String("dir", "", "directory for the kubeconfig (default: a new temporary directory)")
 	requeue := flag.Duration("requeue", 5*time.Second, "spec.timedCommitStatus.workQueue.requeueDuration in the ControllerConfiguration")
 	instanceID := flag.String("instance-id", "", "spec.instanceID in the ControllerConfiguration (default: unset)")
+	full := flag.Bool("full", false, "start the full-controller environment (three API servers and the SCM server)")
+	scmBin := flag.String("scm-server", "", "SCM server binary for -full (default: scm-server next to this program, then on PATH)")
+	scmToken := flag.String("scm-token", "devtoken", "access token every SCM provider accepts (-full)")
+	scmPortBase := flag.Int("scm-port-base", 9000, "admin port of the SCM server; providers listen on the next 7 ports (-full)")
 	flag.Parse()
 	if *dir == "" {
 		d, err := os.MkdirTemp("", "devcluster-")
@@ -39,6 +51,10 @@ func main() {
 			fail(err)
 		}
 		*dir = d
+	}
+	if *full {
+		runFull(*dir, *scmBin, *scmToken, *scmPortBase)
+		return
 	}
 	env, err := harness.Start(*dir, func(cc *promoterv1alpha1.ControllerConfiguration) {
 		cc.Spec.TimedCommitStatus.WorkQueue.RequeueDuration = metav1.Duration{Duration: *requeue}
